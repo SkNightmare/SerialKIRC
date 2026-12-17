@@ -1,6 +1,6 @@
 // ── kiwi-ui.js ──────────────────────────────────────────────────
 import { state, subscribe } from "../state.js";
-import { irc, getAvatarUrlForNick } from "../irc-core.js";
+import { irc, getAvatarUrlForNick, dedupeNicks, getHighestPrefix, linkifyChannels, createTabCompleter } from "../irc-core.js";
 
 // ════════════════════════════════════════════════════════════════
 // COULEURS IRC
@@ -41,32 +41,19 @@ function historyDown(){if(historyIdx===-1)return null;if(historyIdx<msgHistory.l
 // ════════════════════════════════════════════════════════════════
 // TAB COMPLETION
 // ════════════════════════════════════════════════════════════════
-let tabState=null;
-function getVisibleNicks(){const s=state.currentServer,t=state.currentContextTarget,type=state.currentContextType;if(!s||!t||type!=='channel')return[];return(state.nicks[s]?.[t]||[]).map(n=>n.replace(/^[~&@%+]/,''));}
-function handleTab(input){
-    const val=input.value||"",cursor=input.selectionStart||val.length,before=val.slice(0,cursor);
-    if(tabState){tabState.idx=(tabState.idx+1)%tabState.matches.length;_applyTab(input);return;}
-    const wordStart=before.lastIndexOf(' ')+1,word=before.slice(wordStart);if(!word)return;
-    const isFirst=wordStart===0,matches=getVisibleNicks().filter(n=>n.toLowerCase().startsWith(word.toLowerCase()));
-    if(!matches.length)return;
-    tabState={prefix:before.slice(0,wordStart),word,matches,idx:0,suffix:val.slice(cursor),isFirst};_applyTab(input);
-}
-function _applyTab(input){
-    const{prefix,matches,idx,suffix,isFirst}=tabState,nick=matches[idx],completion=isFirst?`${nick}: `:`${nick} `;
-    input.value=prefix+completion+suffix.trimStart();const pos=(prefix+completion).length;
-    try{input.setSelectionRange(pos,pos);}catch(e){}
-    _renderTabBar(matches,idx);
-}
-function _renderTabBar(matches,currentIdx){
-    const bar=document.querySelector('.kiwi-tab-bar');if(!bar)return;
-    bar.innerHTML=matches.map((nick,i)=>{
-        const color=genderColor(nick),av=smallAvHtml(nick,false,18);
-        return`<div class="kiwi-tab-chip ${i===currentIdx?'active':''}" style="${i===currentIdx?'':'color:'+color+';'}" onclick="window._kiwiTabSelect(${i})">${av} ${nick}</div>`;
-    }).join("");
-    bar.style.display='flex';
-}
-function _closeTabBar(){const bar=document.querySelector('.kiwi-tab-bar');if(bar)bar.style.display='none';tabState=null;}
-window._kiwiTabSelect=(idx)=>{const input=document.querySelector('.kiwi-input');if(!input||!tabState)return;tabState.idx=idx;_applyTab(input);_closeTabBar();input.focus();};
+const tabCompleter=createTabCompleter({
+    onRender:(matches,currentIdx)=>{
+        const bar=document.querySelector('.kiwi-tab-bar');if(!bar)return;
+        bar.innerHTML=matches.map((nick,i)=>{
+            const color=genderColor(nick),av=smallAvHtml(nick,false,18);
+            return`<div class="kiwi-tab-chip ${i===currentIdx?'active':''}" style="${i===currentIdx?'':'color:'+color+';'}" onmousedown="event.preventDefault()" onclick="window._kiwiTabSelect(${i})">${av} ${nick}</div>`;
+        }).join("");
+        bar.style.display='flex';
+    },
+    onClose:()=>{const bar=document.querySelector('.kiwi-tab-bar');if(bar)bar.style.display='none';}
+});
+function _closeTabBar(){tabCompleter.reset();}
+window._kiwiTabSelect=(idx)=>{tabCompleter.selectIndex(document.querySelector('.kiwi-input'),idx);};
 
 // ════════════════════════════════════════════════════════════════
 // UTILITAIRES VISUELS
@@ -107,9 +94,9 @@ function renderIrcColors(html){
 function buildMsgLine(raw,myNick){
     const timeM=raw.match(/^\[(\d{2}:\d{2})\]/),time=timeM?timeM[1]:"",nick=(raw.match(/&lt;([^&]+)&gt;/)||[])[1]||"";
     const textRaw=raw.replace(/^\[\d{2}:\d{2}\]\s*/,"").replace(/&lt;[^&]+&gt;\s*/,"");
-    const isSystem=!nick,isSelf=nick==="Moi";
+    const isSystem=!nick,isSelf=nick==="Moi"||(!!myNick&&myNick!=='—'&&nick.toLowerCase()===myNick.toLowerCase());
     const isMention=myNick&&!isSelf&&textRaw.toLowerCase().includes(myNick.toLowerCase());
-    const textColored=renderIrcColors(textRaw);
+    const textColored=linkifyChannels(renderIrcColors(textRaw));
     if(isSystem)return`<div class="kiwi-line kiwi-system">${textColored}</div>`;
     const color=isSelf?'var(--kiwi-accent)':genderColor(nick);
     const mention=isMention?' kiwi-mention':'',self=isSelf?' kiwi-self':'';
@@ -159,9 +146,11 @@ window._kiwiOpenPM=(nick)=>{
 // NICKLIST
 // ════════════════════════════════════════════════════════════════
 function buildNicklistHtml(nicks){
-    if(!nicks?.length)return'<div class="kiwi-nl-empty">Aucun utilisateur</div>';
+    const uniqueNicks=dedupeNicks(nicks);
+    if(!uniqueNicks.length)return'<div class="kiwi-nl-empty">Aucun utilisateur</div>';
     const ops=[],hops=[],vops=[],users=[];
-    nicks.forEach(raw=>{const pm={'~':'op','&':'op','@':'op','%':'hop','+':'vop'},f=raw[0];const cssClass=pm[f]||'none',prefix=pm[f]?f:'',name=pm[f]?raw.substring(1):raw;if(cssClass==='op')ops.push({prefix,cssClass,name});else if(cssClass==='hop')hops.push({prefix,cssClass,name});else if(cssClass==='vop')vops.push({prefix,cssClass,name});else users.push({prefix,cssClass,name});});
+    const pm={'~':'op','&':'op','@':'op','%':'hop','+':'vop'};
+    uniqueNicks.forEach(raw=>{const prefix=getHighestPrefix(raw),cssClass=pm[prefix]||'none',name=raw.replace(/^[~&@%+]+/,'');if(cssClass==='op')ops.push({prefix,cssClass,name});else if(cssClass==='hop')hops.push({prefix,cssClass,name});else if(cssClass==='vop')vops.push({prefix,cssClass,name});else users.push({prefix,cssClass,name});});
     const renderGroup=(label,list)=>{if(!list.length)return'';return`<div class="kiwi-nl-group">${label} (${list.length})</div>`+list.map(p=>`<div class="kiwi-nl-item" onclick="window._kiwiNickClick('${p.name.replace(/'/g,"\\'")}')"><span class="kiwi-nl-prefix ${p.cssClass}">${p.prefix}</span>${smallAvHtml(p.name,false,22)}<span class="kiwi-nl-name" style="color:${genderColor(p.name)};">${p.name}</span></div>`).join('');};
     return renderGroup('Operateurs',ops)+renderGroup('Demi-ops',hops)+renderGroup('Voiced',vops)+renderGroup('Utilisateurs',users);
 }
@@ -218,11 +207,13 @@ export function renderKiwi(){
     window._kiwiColorUtil=(type)=>{const i=document.getElementById('kiwi-input');if(type==='bold')_insertAtCursor(i,IRC_BOLD_CHAR);else if(type==='reset')_insertAtCursor(i,IRC_RESET_CHAR);else _insertAtCursor(i,IRC_COLOR_CHAR);picker.style.display='none';};
 
     const input=document.getElementById('kiwi-input');
+    tabCompleter.reset();
+    tabCompleter.attach(input);
     input.addEventListener('input',()=>{input.style.height='auto';input.style.height=Math.min(input.scrollHeight,120)+'px';});
     const sendMsg=()=>{const v=input.value.trim();if(!v)return;historyPush(v);_closeTabBar();historyIdx=-1;irc.handleInput(v);input.value='';input.style.height='auto';};
     input.addEventListener('keydown',(e)=>{
         if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMsg();return;}
-        if(e.key==='Tab'){e.preventDefault();handleTab(input);return;}
+        if(e.key==='Tab'){e.preventDefault();tabCompleter.handleTab(input,e.shiftKey);return;}
         if(e.key==='ArrowUp'){e.preventDefault();const v=historyUp(input.value);if(v!==null)input.value=v;_closeTabBar();return;}
         if(e.key==='ArrowDown'){e.preventDefault();const v=historyDown();if(v!==null)input.value=v;_closeTabBar();return;}
         if(e.ctrlKey&&e.key==='k'){e.preventDefault();picker.style.display=picker.style.display==='none'?'block':'none';return;}
@@ -257,31 +248,37 @@ function updateKiwi(){
     // Header
     const hn=document.getElementById('kiwi-header-name'),ht=document.getElementById('kiwi-header-topic');
     if(hn){if(type==='channel')hn.textContent=t||'—';else if(type==='pm')hn.innerHTML=`<span style="color:${genderColor(t||'')}">${t||'—'}</span>`;else hn.textContent=s||'SKIRC';}
-    if(ht){const nicks=(type==='channel'&&s&&t)?(state.nicks[s]?.[t]||[]):[];ht.textContent=type==='channel'?`${nicks.length} utilisateurs`:type==='pm'?(()=>{const p=t?state.userProfiles?.[t.toLowerCase()]:null;return p?[p.age?`${p.age} ans`:null,p.gender?(p.gender==='m'?'Homme':'Femme'):null,p.city||null].filter(Boolean).join(' · '):''})():'';}
+    if(ht){const nicks=(type==='channel'&&s&&t)?dedupeNicks(state.nicks[s]?.[t]||[]):[];ht.textContent=type==='channel'?`${nicks.length} utilisateurs`:type==='pm'?(()=>{const p=t?state.userProfiles?.[t.toLowerCase()]:null;return p?[p.age?`${p.age} ans`:null,p.gender?(p.gender==='m'?'Homme':'Femme'):null,p.city||null].filter(Boolean).join(' · '):''})():'';}
 
     // Sidebar
     const sl=document.getElementById('kiwi-server-list');
     if(sl){
-        let html='';
+        let html=`<div style="padding:6px 8px;"><button onclick="window.openConnectModal?.()" style="width:100%;padding:7px 10px;background:var(--kiwi-sidebar-active-bg);border:1px solid var(--kiwi-border);color:var(--kiwi-accent);border-radius:6px;cursor:pointer;font-family:inherit;font-size:12px;font-weight:700;text-align:left;">+ Ajouter un serveur</button></div>`;
         Object.keys(state.connectedServers).forEach(srv=>{
+            const srvObj=state.connectedServers[srv];
+            const srvLabel=srvObj?.label||srv.split(':')[0];
+            const srvNick=srvObj?.nick||'';
+            const srvEsc=srv.replace(/'/g,"\\'");
             const dot=`<span class="kiwi-dot"></span>`;
             const srvActive=s===srv&&type==='server';
-            html+=`<div class="kiwi-chan-item ${srvActive?'active':''}" onclick="window.setCtx('${srv}','${srv}','server');">${dot}<span class="kiwi-chan-name">[srv] ${srv.split(':')[0]}</span></div>`;
+            html+=`<div class="kiwi-chan-item ${srvActive?'active':''}" style="margin-top:4px;font-weight:700;" onclick="window.setCtx('${srvEsc}','${srvEsc}','server');">${dot}<span class="kiwi-chan-name">${srvLabel}${srvNick?` <small style="opacity:.65;font-weight:400;">(${srvNick})</small>`:''}</span><span class="kiwi-close-tab" title="Deconnecter ce serveur" onclick="window.disconnectServer('${srvEsc}',event)">x</span></div>`;
             if(state.messages[srv])Object.keys(state.messages[srv]).forEach(chan=>{
                 const isActive=s===srv&&t===chan&&type==='channel',unread=state.unread[srv]?.[chan]||0;
+                const chanEsc=chan.replace(/'/g,"\\'");
                 const ub=unread>0?`<span class="kiwi-unread-badge">${unread>99?'99+':unread}</span>`:'';
-                html+=`<div class="kiwi-chan-item ${isActive?'active':''} ${unread>0?'has-unread':''}" onclick="window.setCtx('${srv}','${chan}','channel');">
+                html+=`<div class="kiwi-chan-item ${isActive?'active':''} ${unread>0?'has-unread':''}" style="padding-left:22px;" onclick="window.setCtx('${srvEsc}','${chanEsc}','channel');">
                     <span style="color:${isActive?'var(--kiwi-accent)':'var(--kiwi-text-muted)'}">#</span>
                     <span class="kiwi-chan-name">${chan}</span>${ub}
-                    <span class="kiwi-close-tab" onclick="window.closeTab('${srv}','${chan}','channel',event)">x</span>
+                    <span class="kiwi-close-tab" onclick="window.closeTab('${srvEsc}','${chanEsc}','channel',event)">x</span>
                 </div>`;
             });
             if(state.privates[srv])Object.keys(state.privates[srv]).forEach(nick=>{
                 const isActive=s===srv&&t===nick&&type==='pm',unread=state.unread[srv]?.[nick]||0;
+                const nickEsc=nick.replace(/'/g,"\\'");
                 const ub=unread>0?`<span class="kiwi-unread-badge">${unread>99?'99+':unread}</span>`:'';
-                html+=`<div class="kiwi-chan-item ${isActive?'active':''} ${unread>0?'has-unread':''}" onclick="window.setCtx('${srv}','${nick}','pm');">
+                html+=`<div class="kiwi-chan-item ${isActive?'active':''} ${unread>0?'has-unread':''}" style="padding-left:22px;" onclick="window.setCtx('${srvEsc}','${nickEsc}','pm');">
                     ${smallAvHtml(nick,false,18)}<span class="kiwi-chan-name" style="color:${genderColor(nick)};">${nick}</span>${ub}
-                    <span class="kiwi-close-tab" onclick="window.closeTab('${srv}','${nick}','pm',event)">x</span>
+                    <span class="kiwi-close-tab" onclick="window.closeTab('${srvEsc}','${nickEsc}','pm',event)">x</span>
                 </div>`;
             });
         });

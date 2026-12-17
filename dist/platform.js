@@ -1,23 +1,23 @@
 /**
- * Détecte si l'app tourne sur mobile (Android/iOS via Tauri)
- * ou sur un écran étroit (< 768px).
+ * Détecte si l'application s'exécute sur mobile (Android / iOS via Tauri)
+ * ou sur un écran tactile étroit.
  */
-export function detectPlatform() {
-    // Tauri v2 expose __TAURI_OS_PLUGIN_INTERNALS__ ou TAURI_PLATFORM
-    const tauriPlatform = window.__TAURI_INTERNALS__?.metadata?.currentWindow?.platform
-                       || window.__TAURI_METADATA__?.tauriVersion;
+export function isMobile() {
+    if (window.__TAURI_MOBILE__ === true) return true;
+    const currentPlatform = window.__TAURI_INTERNALS__?.metadata?.currentPlatform
+                         || window.__TAURI_METADATA__?.currentPlatform;
+    if (currentPlatform === 'android' || currentPlatform === 'ios') return true;
 
-    // Variable injectée par Tauri mobile au runtime
-    if (window.__TAURI_MOBILE__ === true)     return 'mobile';
+    const ua = (navigator.userAgent || navigator.vendor || window.opera || "").toLowerCase();
+    if (/android|iphone|ipad|ipod|mobile|windows phone/i.test(ua)) return true;
 
-    // Détection par user-agent Android / iOS
-    const ua = navigator.userAgent || "";
-    if (/android|iphone|ipad|ipod/i.test(ua)) return 'mobile';
+    if (window.matchMedia && window.matchMedia('(max-width: 768px)').matches && ('ontouchstart' in window || navigator.maxTouchPoints > 0)) {
+        return true;
+    }
 
-    // Détection par taille d'écran
-    if (window.innerWidth < 768)              return 'mobile';
-
-    return 'desktop';
+    return false;
 }
 
-export const isMobile = () => detectPlatform() === 'mobile';
+export function detectPlatform() {
+    return isMobile() ? 'mobile' : 'desktop';
+}

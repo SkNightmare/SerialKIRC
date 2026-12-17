@@ -1,5 +1,5 @@
 /* ──────────────────────────────────────────────
-   ADIIRC.CSS — Interface AdiIRC
+   ADIIRC.CSS — Interface AdiIRC (Modern Dark)
    ────────────────────────────────────────────── */
 
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -7,9 +7,9 @@
 html, body {
     height: 100%; width: 100%;
     overflow: hidden;
-    background: #1a1a2e;
-    color: #c8c8d0;
-    font-family: 'Consolas', 'Courier New', monospace;
+    background: #0f1219;
+    color: #d5dae6;
+    font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', 'Courier New', monospace;
     font-size: 13px;
 }
 
@@ -18,14 +18,15 @@ html, body {
     height: 100%;
     width: 100%;
     overflow: hidden;
+    background: #0f1219;
 }
 
 /* ── Sidebar ── */
 .adiirc-sidebar {
-    width: 180px;
-    min-width: 140px;
-    background: #0d0d1a;
-    border-right: 1px solid #2a2a4a;
+    width: 205px;
+    min-width: 160px;
+    background: #131722;
+    border-right: 1px solid #222838;
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -36,38 +37,45 @@ html, body {
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 4px 0;
+    padding: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
 }
-.adiirc-server-list::-webkit-scrollbar { width: 4px; }
+.adiirc-server-list::-webkit-scrollbar { width: 5px; }
 .adiirc-server-list::-webkit-scrollbar-track { background: transparent; }
-.adiirc-server-list::-webkit-scrollbar-thumb { background: #2a2a4a; border-radius: 2px; }
+.adiirc-server-list::-webkit-scrollbar-thumb { background: #262e42; border-radius: 3px; }
 
 .ai-chan-item {
-    padding: 5px 10px;
+    padding: 6px 10px;
     cursor: pointer;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    color: #8888aa;
-    border-left: 2px solid transparent;
+    color: #8c95ab;
+    border-left: 3px solid transparent;
+    border-radius: 6px;
     font-size: 12px;
     display: flex;
     align-items: center;
-    gap: 4px;
-    min-height: 28px;
+    gap: 6px;
+    min-height: 30px;
+    transition: background 0.14s, color 0.14s;
 }
-.ai-chan-item:hover { background: #15152a; color: #c8c8d0; }
-.ai-chan-item.active { background: #1a1a3a; color: #ffffff; border-left-color: #5588ff; }
-.ai-chan-item.has-unread { color: #ffcc44; font-weight: bold; border-left-color: #ff4444; }
+.ai-chan-item:hover { background: #1c2233; color: #e2e7f2; }
+.ai-chan-item.active { background: #1f2940; color: #ffffff; border-left-color: #4ac7a1; font-weight: 600; }
+.ai-chan-item.has-unread { color: #fbbf24; font-weight: 700; border-left-color: #ef4444; }
 
 .ai-close {
     margin-left: auto;
-    color: #444466;
-    font-size: 10px;
-    padding: 0 2px;
+    color: #566078;
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
     flex-shrink: 0;
+    transition: background 0.12s, color 0.12s;
 }
-.ai-close:hover { color: #ff5555; }
+.ai-close:hover { background: rgba(239,68,68,0.18); color: #f87171; }
 
 /* ── Zone principale ── */
 .adiirc-main {
@@ -76,52 +84,56 @@ html, body {
     flex-direction: column;
     overflow: hidden;
     min-width: 0;
+    background: #0f1219;
 }
 
 /* Barre de connexion */
 .adiirc-topbar {
-    background: #0d0d1a;
-    border-bottom: 1px solid #2a2a4a;
-    padding: 6px 10px;
+    background: #141824;
+    border-bottom: 1px solid #222838;
+    padding: 8px 12px;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-shrink: 0;
     flex-wrap: wrap;
 }
 .adiirc-topbar input[type=text],
 .adiirc-topbar input[type=number] {
-    background: #1a1a2e;
-    border: 1px solid #3a3a5a;
-    color: #c8c8d0;
-    padding: 3px 6px;
+    background: #0c0f16;
+    border: 1px solid #2c3448;
+    color: #e2e7f2;
+    padding: 5px 9px;
     font-size: 12px;
     font-family: inherit;
-    border-radius: 2px;
+    border-radius: 6px;
     outline: none;
+    transition: border-color 0.15s;
 }
-.adiirc-topbar input[type=text] { flex: 1; min-width: 80px; }
-.adiirc-topbar input:focus { border-color: #5588ff; }
-.adiirc-topbar label { color: #888; font-size: 12px; display: flex; align-items: center; gap: 4px; }
+.adiirc-topbar input[type=text] { flex: 1; min-width: 90px; }
+.adiirc-topbar input:focus { border-color: #4ac7a1; }
+.adiirc-topbar label { color: #949eb5; font-size: 12px; display: flex; align-items: center; gap: 5px; cursor: pointer; }
 .adiirc-topbar button {
-    background: #2244aa;
+    background: #42b883;
     border: none;
     color: #fff;
-    padding: 3px 10px;
+    padding: 5px 14px;
     font-size: 12px;
+    font-weight: 600;
     cursor: pointer;
-    border-radius: 2px;
+    border-radius: 6px;
     font-family: inherit;
+    transition: background 0.15s;
 }
-.adiirc-topbar button:hover { background: #3355cc; }
+.adiirc-topbar button:hover { background: #36a372; }
 
 /* Away bar */
 .adiirc-away-bar {
-    background: #2a2200;
-    border-bottom: 1px solid #5a4a00;
-    color: #c8a020;
+    background: rgba(202, 138, 4, 0.14);
+    border-bottom: 1px solid rgba(202, 138, 4, 0.35);
+    color: #facc15;
     font-size: 12px;
-    padding: 4px 10px;
+    padding: 6px 12px;
     flex-shrink: 0;
 }
 
@@ -130,73 +142,97 @@ html, body {
     flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 4px 8px;
+    padding: 8px 10px;
     min-height: 0;
-    background: #12121f;
-    line-height: 1.5;
+    background: #0f1219;
+    line-height: 1.55;
 }
 .adiirc-log::-webkit-scrollbar { width: 6px; }
 .adiirc-log::-webkit-scrollbar-track { background: transparent; }
-.adiirc-log::-webkit-scrollbar-thumb { background: #2a2a4a; border-radius: 3px; }
+.adiirc-log::-webkit-scrollbar-thumb { background: #262e42; border-radius: 3px; }
+.adiirc-log::-webkit-scrollbar-thumb:hover { background: #37435e; }
 
-.ai-line { padding: 1px 0; display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap; word-break: break-word; }
-.ai-line.ai-system { color: #666688; font-style: italic; }
-.ai-line.ai-mention { background: #2a1800; border-left: 2px solid #cc8800; padding-left: 4px; }
-.ai-line.ai-self .ai-nick { color: #44cc88 !important; }
-.ai-nick { cursor: pointer; font-weight: bold; flex-shrink: 0; }
+.ai-line {
+    padding: 3px 6px;
+    border-radius: 5px;
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    flex-wrap: wrap;
+    word-break: break-word;
+    transition: background 0.1s;
+}
+.ai-line:hover { background: rgba(255,255,255,0.03); }
+.ai-line.ai-system { color: #717c96; font-style: italic; font-size: 12px; }
+.ai-line.ai-mention { background: rgba(234, 179, 8, 0.12); border-left: 3px solid #eab308; padding-left: 8px; }
+.ai-line.ai-self .ai-nick { color: #4ac7a1 !important; }
+.ai-nick { cursor: pointer; font-weight: 700; flex-shrink: 0; }
 .ai-nick:hover { text-decoration: underline; }
 
 /* Input */
 .adiirc-input-row {
     display: flex;
-    gap: 6px;
-    padding: 6px 8px;
-    border-top: 1px solid #2a2a4a;
-    background: #0d0d1a;
+    gap: 8px;
+    padding: 10px 12px;
+    border-top: 1px solid #222838;
+    background: #131722;
     flex-shrink: 0;
 }
 .adiirc-input {
     flex: 1;
-    background: #1a1a2e;
-    border: 1px solid #3a3a5a;
-    color: #c8c8d0;
-    padding: 5px 8px;
+    background: #0c0f16;
+    border: 1px solid #2c3448;
+    color: #e6ebf5;
+    padding: 8px 12px;
     font-size: 13px;
     font-family: inherit;
-    border-radius: 2px;
+    border-radius: 8px;
     outline: none;
     min-width: 0;
+    transition: border-color 0.15s, box-shadow 0.15s;
 }
-.adiirc-input:focus { border-color: #5588ff; }
+.adiirc-input:focus { border-color: #42b883; box-shadow: 0 0 0 2px rgba(66,184,131,0.18); }
 .adiirc-send {
-    background: #2244aa;
+    background: #42b883;
     border: none;
     color: #fff;
-    padding: 5px 14px;
+    padding: 8px 18px;
     font-size: 12px;
+    font-weight: 700;
     cursor: pointer;
-    border-radius: 2px;
+    border-radius: 8px;
     font-family: inherit;
     flex-shrink: 0;
+    transition: background 0.15s, transform 0.1s;
 }
-.adiirc-send:hover { background: #3355cc; }
+.adiirc-send:hover { background: #36a372; }
+.adiirc-send:active { transform: scale(0.97); }
 
 /* ── Nicklist ── */
 .adiirc-nicklist {
-    width: 150px;
-    background: #0d0d1a;
-    border-left: 1px solid #2a2a4a;
+    width: 185px;
+    background: #131722;
+    border-left: 1px solid #222838;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 4px 0;
+    padding: 6px;
     flex-shrink: 0;
-    display: none; /* caché par défaut, activé si canal */
+    display: none;
 }
-.adiirc-nicklist::-webkit-scrollbar { width: 4px; }
-.adiirc-nicklist::-webkit-scrollbar-thumb { background: #2a2a4a; border-radius: 2px; }
+.adiirc-nicklist::-webkit-scrollbar { width: 5px; }
+.adiirc-nicklist::-webkit-scrollbar-thumb { background: #262e42; border-radius: 3px; }
 
+.ai-nick-group {
+    padding: 8px 8px 3px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.6px;
+    color: #636e88;
+    text-transform: uppercase;
+}
 .ai-nick-item {
-    padding: 3px 8px;
+    padding: 4px 8px;
+    border-radius: 5px;
     cursor: pointer;
     font-size: 12px;
     white-space: nowrap;
@@ -204,7 +240,37 @@ html, body {
     text-overflow: ellipsis;
     display: flex;
     align-items: center;
-    gap: 4px;
-    min-height: 24px;
+    gap: 5px;
+    min-height: 26px;
+    transition: background 0.12s;
 }
-.ai-nick-item:hover { background: #15152a; }
+.ai-nick-item:hover { background: #1c2233; }
+
+/* Tab completion */
+.adiirc-tab-bar {
+    background: #131722;
+    border-top: 1px solid #222838;
+    padding: 5px 10px;
+    display: none;
+    gap: 6px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    flex-shrink: 0;
+}
+.adiirc-tab-bar::-webkit-scrollbar { display: none; }
+.adiirc-tab-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: 12px;
+    background: #0c0f16;
+    border: 1px solid #2c3448;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    color: #949eb5;
+}
+.adiirc-tab-chip.active { background: #42b883; color: #fff; border-color: #42b883; }

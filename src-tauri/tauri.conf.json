@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "JCIRC",
-  "version": "0.2.0",
-  "identifier": "com.jcc74.jcirc",
+  "productName": "SKIRC",
+  "version": "0.9.0",
+  "identifier": "com.jcc74.skirc",
   "build": {
     "frontendDist": "../dist",
     "beforeDevCommand": "",
@@ -12,7 +12,7 @@
     "withGlobalTauri": true,
     "windows": [
       {
-        "title": "JCIRC",
+        "title": "SKIRC",
         "width": 1200,
         "height": 800,
         "resizable": true,
@@ -32,8 +32,17 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/icon.png"
     ],
+    "linux": {
+      "deb": {
+        "depends": []
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
     "android": {
       "minSdkVersion": 24
     },

@@ -107,7 +107,7 @@ class IRC {
         state.currentContextType   = type;
         if (state.unread[server]?.[target]) state.unread[server][target] = 0;
         if (type === 'pm' && target && server) {
-            if (!state.userProfiles[target.toLowerCase()]) this.queueWhoisDirect(server, target);
+            if (!state.userProfilesByServer[server]?.[target.toLowerCase()]) this.queueWhoisDirect(server, target);
             const pmKey = `${server}::${target.toLowerCase()}`;
             if (!this._pmLogsLoaded.has(pmKey)) {
                 this._pmLogsLoaded.add(pmKey);
@@ -115,6 +115,14 @@ class IRC {
             }
         }
         update();
+    };
+
+    window.disconnectServer = (serverId, event) => {
+        if (event) { event.stopPropagation(); event.preventDefault(); }
+        if (!serverId || !state.connectedServers[serverId]) return;
+        this._cancelReconnect(serverId);
+        this.sendRaw(serverId, 'QUIT :SKIRC').catch(() => {});
+        this.disconnectServer(serverId);
     };
 
     window.closeTab = (server, target, type, event) => {
@@ -177,7 +185,7 @@ class IRC {
         delete this._reconnectTimers[serverId];
         if (!state.connectedServers[serverId] || isDisabled(state.autoReconnect)) return;
         try {
-            await window.__TAURI__.core.invoke('connect_irc', { host:srv.host, port:parseInt(srv.port), ssl:srv.ssl, nick:srv.nick, realname:state.realname||srv.nick });
+            await window.__TAURI__.core.invoke('connect_irc', { host:srv.host, port:parseInt(srv.port), ssl:srv.ssl, nick:srv.nick, realname:state.realname||srv.nick, serverId });
         } catch (e) {
             const t = new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
             pushLine(state.serverLogs[serverId], `[${t}] [!] Echec : ${this.escapeHTML(String(e))}`); update();
@@ -240,7 +248,7 @@ class IRC {
     });
   }
   queueWhois(serverId, nick) {
-    const nickLow=nick.toLowerCase(); if (state.userProfiles[nickLow]) return;
+    const nickLow=nick.toLowerCase(); if (state.userProfilesByServer[serverId]?.[nickLow]) return;
     if (!this._visibleNicks(serverId).has(nickLow)) return;
     const key=`${serverId}::${nickLow}`; if (this._whoisQueue.includes(key)) return;
     this._whoisQueue.push(key); this._startWhoisTimer();
@@ -294,10 +302,11 @@ class IRC {
     // Master toggle -- /togglemessage desactive tout
     if (!state.autoReplyEnabled) return;
 
-    // Texte de reponse : awayMessage inline > mentionReply config
+    // Texte de reponse : awayMessage inline > mentionReply config (isolé par serveur)
+    const srvAway = state.awayByServer[serverId] || { away: false, textbox: "", message: "" };
     const replyVal = (
-        (state.away && state.awayMessage && !isDisabled(state.awayMessage))
-            ? state.awayMessage
+        (srvAway.away && srvAway.message && !isDisabled(srvAway.message))
+            ? srvAway.message
             : (!isDisabled(state.mentionReply) ? state.mentionReply : null)
     );
     if (!replyVal) return;
@@ -318,8 +327,9 @@ class IRC {
         this.sendRaw(serverId, `PRIVMSG ${senderNick} :${replyVal}`);
         if (!state.privates[serverId])             state.privates[serverId] = {};
         if (!state.privates[serverId][senderNick]) state.privates[serverId][senderNick] = [];
+        const myNick = state.connectedServers[serverId]?.nick || state.defaultNick || 'Moi';
         pushLine(state.privates[serverId][senderNick],
-            `[${time}] &lt;Moi&gt; ${this.escapeHTML(replyVal)}`);
+            `[${time}] &lt;${this.escapeHTML(myNick)}&gt; ${this.escapeHTML(replyVal)}`);
         this._addUnread(serverId, senderNick);
     }
     update();
@@ -334,11 +344,16 @@ class IRC {
 
   disconnectServer(serverId) {
     this._cancelReconnect(serverId);
+    window.__TAURI__?.core?.invoke('disconnect_irc', { serverId }).catch(() => {});
     this._whoisQueue=this._whoisQueue.filter(k=>!k.startsWith(`${serverId}::`));
     for (const key of [...this._pmLogsLoaded]) { if (key.startsWith(`${serverId}::`)) this._pmLogsLoaded.delete(key); }
+    for (const key of Object.keys(this._nickRecheckTimers)) {
+        if (key.startsWith(`${serverId}::`)) { clearTimeout(this._nickRecheckTimers[key]); delete this._nickRecheckTimers[key]; }
+    }
     delete state.connectedServers[serverId]; delete state.messages[serverId];
     delete state.privates[serverId]; delete state.serverLogs[serverId];
     delete state.nicks[serverId]; delete state.awayReplies[serverId];
+    delete state.awayByServer[serverId]; delete state.userProfilesByServer[serverId];
     delete state.unread[serverId]; delete state.nickIdentified[serverId];
     if (state.currentServer===serverId) {
         const r=Object.keys(state.connectedServers);
@@ -407,6 +422,9 @@ class IRC {
 
     // ── 001 Welcome ────────────────────────────────────────
     if (parts[1]==="001") {
+        if (parts[2] && state.connectedServers[serverId]) {
+            state.connectedServers[serverId].nick = parts[2];
+        }
         Object.keys(state.messages[serverId]||{}).forEach(chan=>{
             if (!chan.startsWith('#')) return;
             state.nicks[serverId][chan]=[];
@@ -424,11 +442,13 @@ class IRC {
                 },i*300));
             },1000);
         }
-        if (state.away) {
+        const srvAway = state.awayByServer[serverId];
+        if (srvAway?.away) {
             const awayDelay=1000+(state.connectMessages?.length||0)*300+500;
             setTimeout(()=>{
-                if (!state.connectedServers[serverId]||!state.away) return;
-                const awayText=state.awayTextbox||(!isDisabled(state.awayStatusContent)?state.awayStatusContent:null)||"Away";
+                const curAw = state.awayByServer[serverId];
+                if (!state.connectedServers[serverId]||!curAw?.away) return;
+                const awayText=curAw.textbox||(!isDisabled(state.awayStatusContent)?state.awayStatusContent:null)||"Away";
                 this.sendRaw(serverId,`AWAY :${awayText}`);
             },awayDelay);
         }
@@ -438,7 +458,14 @@ class IRC {
     // ── 311 WHOIS ──────────────────────────────────────────
     if (parts[1]==="311") {
         const targetNick=parts[3],realname=msg.includes(" :")?msg.substring(msg.lastIndexOf(" :")+2):"";
-        if (targetNick&&realname) { const p=this.parseRealname(realname); if(p){state.userProfiles[targetNick.toLowerCase()]=p;update();} }
+        if (targetNick&&realname) {
+            const p=this.parseRealname(realname);
+            if(p){
+                if(!state.userProfilesByServer[serverId]) state.userProfilesByServer[serverId]={};
+                state.userProfilesByServer[serverId][targetNick.toLowerCase()]=p;
+                update();
+            }
+        }
         this._setNickIdentified(serverId,targetNick,false);
         return; // ne pas logguer le WHOIS brut dans le chat
     }
@@ -480,15 +507,16 @@ class IRC {
         }
 
         if (this.isBlocked(sender,isChannel)) return;
-        if (!state.userProfiles[sender.toLowerCase()]) this.queueWhois(serverId,sender);
+        if (!state.userProfilesByServer[serverId]?.[sender.toLowerCase()]) this.queueWhois(serverId,sender);
         const formatted=`[${time}] &lt;${this.escapeHTML(sender)}&gt; ${this.escapeHTML(text)}`;
         const myNick=state.connectedServers[serverId]?.nick||"";
         const isMention=myNick&&text.toLowerCase().includes(myNick.toLowerCase());
+        const isAwaySrv=!!state.awayByServer[serverId]?.away;
         if (isChannel) {
             if(!state.messages[serverId][target])state.messages[serverId][target]=[];
             pushLine(state.messages[serverId][target],formatted);
             this._addUnread(serverId,target);
-            if (isMention) { if(state.away)this.handleAwayMention(serverId,sender,target,true); this._handleMentionReply(serverId,sender,target,true); }
+            if (isMention) { if(isAwaySrv)this.handleAwayMention(serverId,sender,target,true); this._handleMentionReply(serverId,sender,target,true); }
         } else {
             if (!state.privates[serverId][sender]) {
                 state.privates[serverId][sender]=[];
@@ -497,8 +525,8 @@ class IRC {
             }
             pushLine(state.privates[serverId][sender],formatted);
             this._addUnread(serverId,sender);
-            if (!state.userProfiles[sender.toLowerCase()]) this.queueWhoisDirect(serverId,sender);
-            if (state.away) this.handleAwayMention(serverId,sender,sender,false);
+            if (!state.userProfilesByServer[serverId]?.[sender.toLowerCase()]) this.queueWhoisDirect(serverId,sender);
+            if (isAwaySrv) this.handleAwayMention(serverId,sender,sender,false);
             this._handleMentionReply(serverId,sender,sender,false);
         }
         update(); return;
@@ -511,15 +539,19 @@ class IRC {
             let currentAction='+',targetIdx=0,newNicks=[...state.nicks[serverId][chan]];
             for (let char of modes) {
                 if (char==='+'||char==='-') currentAction=char;
-                else if (modeMap[char]) { const t=targets[targetIdx++];if(!t)continue;newNicks=newNicks.map(n=>this.clean(n)===this.clean(t)?(currentAction==='+'?modeMap[char]+this.clean(n):this.clean(n)):n); }
+                else if (modeMap[char]) {
+                    const t=targets[targetIdx++];if(!t)continue;
+                    const tLow=this.clean(t).toLowerCase();
+                    newNicks=newNicks.map(n=>this.clean(n).toLowerCase()===tLow?(currentAction==='+'?modeMap[char]+this.clean(n):this.clean(n)):n);
+                }
             }
-            state.nicks[serverId][chan]=newNicks; update();
+            state.nicks[serverId][chan]=dedupeNicks(newNicks); update();
         }
         return;
     }
     if (parts[1]==="353") {
-        const chan=parts[4],nicks=msg.substring(msg.indexOf(" :")+2).split(" ");
-        state.nicks[serverId][chan]=[...new Set([...(state.nicks[serverId][chan]||[]),...nicks])];
+        const chan=parts[4],nicks=msg.substring(msg.indexOf(" :")+2).trim().split(/\s+/).filter(Boolean);
+        state.nicks[serverId][chan]=dedupeNicks([...(state.nicks[serverId][chan]||[]),...nicks]);
         nicks.forEach(raw=>{const n=this.clean(raw);if(n)this.queueWhois(serverId,n);});
         update(); return;
     }
@@ -527,24 +559,24 @@ class IRC {
         const nick=this.clean(parts[0]),chan=parts[2].startsWith(':')?parts[2].substring(1):parts[2];
         if(!state.messages[serverId][chan])state.messages[serverId][chan]=[];
         if(!state.nicks[serverId][chan])state.nicks[serverId][chan]=[];
-        if(!state.nicks[serverId][chan].some(n=>this.clean(n)===nick))state.nicks[serverId][chan]=[...state.nicks[serverId][chan],nick];
+        if(!state.nicks[serverId][chan].some(n=>this.clean(n).toLowerCase()===nick.toLowerCase()))state.nicks[serverId][chan]=dedupeNicks([...state.nicks[serverId][chan],nick]);
         this.queueWhois(serverId,nick);
         if(state.friends.includes(nick.toLowerCase()))pushLine(state.serverLogs[serverId],`[${time}] [Ami] <span style="color:#ffd700;font-weight:bold;">${this.escapeHTML(nick)}</span> a rejoint <span style="color:#4ac7a1;">${this.escapeHTML(chan)}</span>`);
         update(); return;
     }
     if (parts[1]==="PART") {
         const nick=this.clean(parts[0]),chan=parts[2].startsWith(':')?parts[2].substring(1):parts[2];
-        if(state.nicks[serverId][chan]){state.nicks[serverId][chan]=state.nicks[serverId][chan].filter(n=>this.clean(n)!==nick);this._purgeWhoisQueue(serverId);update();}
+        if(state.nicks[serverId][chan]){state.nicks[serverId][chan]=state.nicks[serverId][chan].filter(n=>this.clean(n).toLowerCase()!==nick.toLowerCase());this._purgeWhoisQueue(serverId);update();}
         return;
     }
     if (parts[1]==="QUIT") {
         const nick=this.clean(parts[0]);
-        Object.keys(state.nicks[serverId]||{}).forEach(chan=>{state.nicks[serverId][chan]=state.nicks[serverId][chan].filter(n=>this.clean(n)!==nick);});
+        Object.keys(state.nicks[serverId]||{}).forEach(chan=>{state.nicks[serverId][chan]=state.nicks[serverId][chan].filter(n=>this.clean(n).toLowerCase()!==nick.toLowerCase());});
         this._purgeWhoisQueue(serverId); update(); return;
     }
     if (parts[1]==="KICK") {
         const chan=parts[2],victim=this.clean(parts[3]),myNick=state.connectedServers[serverId]?.nick||"";
-        if(state.nicks[serverId][chan]){state.nicks[serverId][chan]=state.nicks[serverId][chan].filter(n=>this.clean(n)!==victim);this._purgeWhoisQueue(serverId);}
+        if(state.nicks[serverId][chan]){state.nicks[serverId][chan]=state.nicks[serverId][chan].filter(n=>this.clean(n).toLowerCase()!==victim.toLowerCase());this._purgeWhoisQueue(serverId);}
         if(victim.toLowerCase()===myNick.toLowerCase()){
             const kicker=this.clean(parts[0]),reason=msg.includes(" :")?msg.substring(msg.lastIndexOf(" :")+2):"";
             pushLine(state.serverLogs[serverId],`[${time}] [X] Expulse de <b>${this.escapeHTML(chan)}</b> par <b>${this.escapeHTML(kicker)}</b>${reason?` (${this.escapeHTML(reason)})`:''}`)
@@ -556,18 +588,30 @@ class IRC {
     }
     if (parts[1]==="NICK") {
         const oldNick=this.clean(parts[0]),newNick=parts[2].startsWith(':')?parts[2].substring(1):parts[2];
-        const profile=state.userProfiles[oldNick.toLowerCase()];
-        if(profile){state.userProfiles[newNick.toLowerCase()]=profile;delete state.userProfiles[oldNick.toLowerCase()];}
+        const srvProfs=state.userProfilesByServer[serverId]||(state.userProfilesByServer[serverId]={});
+        const profile=srvProfs[oldNick.toLowerCase()];
+        if(profile){srvProfs[newNick.toLowerCase()]=profile;delete srvProfs[oldNick.toLowerCase()];}
         if(state.unread[serverId]?.[oldNick]){state.unread[serverId][newNick]=state.unread[serverId][oldNick];delete state.unread[serverId][oldNick];}
         const oldPmKey=`${serverId}::${oldNick.toLowerCase()}`,newPmKey=`${serverId}::${newNick.toLowerCase()}`;
         if(this._pmLogsLoaded.has(oldPmKey)){this._pmLogsLoaded.delete(oldPmKey);this._pmLogsLoaded.add(newPmKey);}
         this._clearNickIdInfo(serverId,oldNick);this._clearNickIdInfo(serverId,newNick);
-        if(this._nickRecheckTimers[newNick])clearTimeout(this._nickRecheckTimers[newNick]);
-        this._nickRecheckTimers[newNick]=setTimeout(()=>{delete this._nickRecheckTimers[newNick];if(state.connectedServers[serverId])this.sendRaw(serverId,`WHOIS ${newNick}`);},60000);
+        const recheckKey=`${serverId}::${newNick.toLowerCase()}`;
+        if(this._nickRecheckTimers[recheckKey])clearTimeout(this._nickRecheckTimers[recheckKey]);
+        this._nickRecheckTimers[recheckKey]=setTimeout(()=>{delete this._nickRecheckTimers[recheckKey];if(state.connectedServers[serverId])this.sendRaw(serverId,`WHOIS ${newNick}`);},60000);
         const myNick=state.connectedServers[serverId]?.nick||"";
         if(oldNick.toLowerCase()===myNick.toLowerCase()){state.connectedServers[serverId].nick=newNick;pushLine(state.serverLogs[serverId],`[${time}] Vous etes maintenant : <b>${this.escapeHTML(newNick)}</b>`);}
-        Object.keys(state.nicks[serverId]||{}).forEach(chan=>{state.nicks[serverId][chan]=state.nicks[serverId][chan].map(n=>{const p=n.replace(/^[~&@%+]/,''),prefix=n.match(/^([~&@%+])/)?.[1]||'';return p===oldNick?prefix+newNick:n;});});
+        Object.keys(state.nicks[serverId]||{}).forEach(chan=>{state.nicks[serverId][chan]=dedupeNicks(state.nicks[serverId][chan].map(n=>{const p=n.replace(/^[~&@%+]+/,''),prefix=getHighestPrefix(n);return p.toLowerCase()===oldNick.toLowerCase()?prefix+newNick:n;}));});
         if(state.privates[serverId]?.[oldNick]){state.privates[serverId][newNick]=state.privates[serverId][oldNick];delete state.privates[serverId][oldNick];if(state.currentContextTarget===oldNick)state.currentContextTarget=newNick;}
+        update(); return;
+    }
+
+    // ── 433 Nickname already in use ────────────────────────
+    if (parts[1]==="433") {
+        const tried = parts[3] || state.connectedServers[serverId]?.nick || 'SKIRC';
+        const altNick = tried.length < 24 ? `${tried}_` : `${tried.slice(0,22)}_`;
+        if (state.connectedServers[serverId]) state.connectedServers[serverId].nick = altNick;
+        this.sendRaw(serverId, `NICK ${altNick}`);
+        pushLine(state.serverLogs[serverId], `[${time}] [!] Pseudo <b>${this.escapeHTML(tried)}</b> deja utilise, essai avec <b>${this.escapeHTML(altNick)}</b>...`);
         update(); return;
     }
 
@@ -582,18 +626,35 @@ class IRC {
 
   // ════════════════════════════════════════════════════════════
   async connect(host, port, ssl, nick) {
-    const serverId=`${host}:${port}`,realname=state.realname||nick;
-    state.connectedServers[serverId]={nick,host,port,ssl};
-    state.currentServer=serverId;state.currentContextType='server';state.currentContextTarget=serverId;
-    state.nicks[serverId]={};state.unread[serverId]={};
-    state.messages[serverId]={};state.privates[serverId]={};
-    state.serverLogs[serverId]=[];state.nickIdentified[serverId]={};
+    const cleanHost = host.trim();
+    const cleanPort = parseInt(port, 10) || 6697;
+    const baseId = `${cleanHost}:${cleanPort}`;
+    let serverId = baseId;
+    if (state.connectedServers[serverId]) {
+        let idx = 2;
+        while (state.connectedServers[`${baseId}#${idx}`]) idx++;
+        serverId = `${baseId}#${idx}`;
+    }
+    const realname = state.realname || nick;
+    state.connectedServers[serverId] = { nick, host: cleanHost, port: cleanPort, ssl: !!ssl, label: serverId === baseId ? cleanHost : `${cleanHost} (#${serverId.split('#')[1]})` };
+    state.currentServer = serverId;
+    state.currentContextType = 'server';
+    state.currentContextTarget = serverId;
+    state.nicks[serverId] = {};
+    state.unread[serverId] = {};
+    state.messages[serverId] = {};
+    state.privates[serverId] = {};
+    state.serverLogs[serverId] = [];
+    state.nickIdentified[serverId] = {};
+    state.userProfilesByServer[serverId] = {};
+    state.awayByServer[serverId] = { away: false, textbox: "", message: "" };
+    state.awayReplies[serverId] = {};
     this._cancelReconnect(serverId);
     await this._loadLogs(serverId);
-    const channels=Object.keys(state.messages[serverId]||{});
-    if(channels.length>0){state.currentContextTarget=channels[0];state.currentContextType='channel';}
+    const channels = Object.keys(state.messages[serverId] || {});
+    if (channels.length > 0) { state.currentContextTarget = channels[0]; state.currentContextType = 'channel'; }
     update();
-    await window.__TAURI__.core.invoke('connect_irc',{host,port:parseInt(port),ssl,nick,realname});
+    await window.__TAURI__.core.invoke('connect_irc', { host: cleanHost, port: cleanPort, ssl: !!ssl, nick, realname, serverId });
   }
 
   async handleInput(text) {
@@ -615,10 +676,8 @@ class IRC {
             //   si aucun => pas de message auto (awayMessage reste vide)
             const awayMsg = message
                 ?? (!isDisabled(state.mentionReply) ? state.mentionReply : "");
-            state.away = true;
-            state.awayTextbox  = awayText;
-            state.awayMessage  = awayMsg;
-            state.awayReplies  = {};
+            state.awayByServer[srv] = { away: true, textbox: awayText, message: awayMsg };
+            state.awayReplies[srv]  = {};
             this.sendRaw(srv, `AWAY :${awayText}`);
             const t1=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
             const autoInfo = state.autoReplyEnabled && awayMsg
@@ -629,7 +688,8 @@ class IRC {
             update(); return;
 
         } else if (cmd==="BACK") {
-            state.away=false;state.awayTextbox="";state.awayMessage="";state.awayReplies={};
+            state.awayByServer[srv] = { away: false, textbox: "", message: "" };
+            state.awayReplies[srv]  = {};
             this.sendRaw(srv,"AWAY");
             const t2=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
             pushLine(state.serverLogs[srv],`[${t2}] [OK] Status : <b>De retour</b>`);
@@ -652,10 +712,24 @@ class IRC {
             pushLine(state.serverLogs[srv],`[${new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false})}] Changement de pseudo vers ${this.escapeHTML(newNick)}...`);
             update(); return;
         } else if (cmd==="JOIN") {
+            if(!args[0])return;
             const chan=args[0].startsWith("#")?args[0]:"#"+args[0];
+            const alreadyIn = !!(state.messages[srv]?.[chan] && state.nicks[srv]?.[chan]?.length);
             if(!state.messages[srv][chan])state.messages[srv][chan]=[];
-            state.nicks[srv][chan]=[];state.currentContextTarget=chan;state.currentContextType='channel';
-            this.sendRaw(srv,`JOIN ${chan}`);
+            if(!state.nicks[srv][chan])state.nicks[srv][chan]=[];
+            state.currentContextTarget=chan;state.currentContextType='channel';
+            if(state.unread[srv]?.[chan])state.unread[srv][chan]=0;
+            if(!alreadyIn)this.sendRaw(srv,`JOIN ${chan}`);
+        } else if (cmd==="ME") {
+            const target=state.currentContextTarget;
+            if(target && target!==srv && rawArgs){
+                const myNick=state.connectedServers[srv]?.nick||state.defaultNick||'Moi';
+                const tMe=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
+                this.sendRaw(srv,`PRIVMSG ${target} :\x01ACTION ${rawArgs}\x01`);
+                const line=`[${tMe}] * <span style="color:#4ac7a1;">${this.escapeHTML(myNick)}</span> ${this.escapeHTML(rawArgs)}`;
+                if(target.startsWith("#")){if(!state.messages[srv][target])state.messages[srv][target]=[];pushLine(state.messages[srv][target],line);}
+                else{if(!state.privates[srv][target])state.privates[srv][target]=[];pushLine(state.privates[srv][target],line);}
+            }
         } else if (cmd==="PART") {
             let target=args[0]||(state.currentContextType==='channel'?state.currentContextTarget:null);
             if(target&&target.startsWith("#")){this.sendRaw(srv,`PART ${target}`);delete state.messages[srv][target];delete state.nicks[srv][target];if(state.unread[srv])delete state.unread[srv][target];this._purgeWhoisQueue(srv);state.currentContextTarget=srv;state.currentContextType='server';}
@@ -663,7 +737,7 @@ class IRC {
             this._cancelReconnect(srv);this.sendRaw(srv,`QUIT :${args.join(" ")||"SKIRC"}`);this.disconnectServer(srv);return;
         } else if (cmd==="MSG"||cmd==="QUERY") {
             const target=args[0],msgText=args.slice(1).join(" ");
-            if(target){if(!state.privates[srv])state.privates[srv]={};if(!state.privates[srv][target])state.privates[srv][target]=[];state.currentContextTarget=target;state.currentContextType='pm';if(state.unread[srv])state.unread[srv][target]=0;if(!state.userProfiles[target.toLowerCase()])this.queueWhoisDirect(srv,target);const pmKey=`${srv}::${target.toLowerCase()}`;if(!this._pmLogsLoaded.has(pmKey)){this._pmLogsLoaded.add(pmKey);this._loadPmLogs(srv,target).then(()=>update());}if(msgText)this.sendMessage(target,msgText);else update();}
+            if(target){if(!state.privates[srv])state.privates[srv]={};if(!state.privates[srv][target])state.privates[srv][target]=[];state.currentContextTarget=target;state.currentContextType='pm';if(state.unread[srv])state.unread[srv][target]=0;if(!state.userProfilesByServer[srv]?.[target.toLowerCase()])this.queueWhoisDirect(srv,target);const pmKey=`${srv}::${target.toLowerCase()}`;if(!this._pmLogsLoaded.has(pmKey)){this._pmLogsLoaded.add(pmKey);this._loadPmLogs(srv,target).then(()=>update());}if(msgText)this.sendMessage(target,msgText);else update();}
         } else { this.sendRaw(srv,text.substring(1)); }
     } else { this.sendMessage(state.currentContextTarget,text); }
     update();
@@ -675,12 +749,168 @@ class IRC {
   sendMessage(target, text) {
     const srv=state.currentServer;if(!target||target===srv)return;
     const time=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',hour12:false});
+    const myNick=state.connectedServers[srv]?.nick||state.defaultNick||'Moi';
     this.sendRaw(srv,`PRIVMSG ${target} :${text}`);
-    const formatted=`[${time}] &lt;Moi&gt; ${this.escapeHTML(text)}`;
+    const formatted=`[${time}] &lt;${this.escapeHTML(myNick)}&gt; ${this.escapeHTML(text)}`;
     if(target.startsWith("#")){if(!state.messages[srv][target])state.messages[srv][target]=[];pushLine(state.messages[srv][target],formatted);}
     else{if(!state.privates[srv][target])state.privates[srv][target]=[];pushLine(state.privates[srv][target],formatted);}
     update();
   }
 }
 
+const PREFIX_RANK = { '~': 5, '&': 4, '@': 3, '%': 2, '+': 1, '': 0 };
+
+export function getHighestPrefix(raw) {
+  const m = (raw || '').match(/^([~&@%+]+)/);
+  if (!m) return '';
+  let best = '';
+  for (const ch of m[1]) {
+    if ((PREFIX_RANK[ch] || 0) > (PREFIX_RANK[best] || 0)) best = ch;
+  }
+  return best;
+}
+
+export function dedupeNicks(list) {
+  const map = new Map();
+  for (const raw of (list || [])) {
+    if (!raw) continue;
+    const clean = raw.replace(/^[~&@%+]+/, '').trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    const prefix = getHighestPrefix(raw);
+    const rank = PREFIX_RANK[prefix] || 0;
+    const prev = map.get(key);
+    if (!prev || rank > prev.rank) {
+      map.set(key, { raw: prefix + clean, rank });
+    }
+  }
+  return Array.from(map.values()).map(v => v.raw);
+}
+
+export function linkifyChannels(html) {
+  if (!html || !html.includes('#')) return html;
+  return html.split(/(<[^>]+>)/g).map((part, idx) => {
+    if (idx % 2 === 1) return part;
+    return part.replace(/(^|[\s(\[{"',;:!?])(#[A-Za-z0-9_\-\u00C0-\u024F+]+)/g, (match, lead, chan) => {
+      const safeChan = chan.replace(/'/g, "\\'");
+      return `${lead}<span class="irc-chan-link" onclick="window._joinChannel('${safeChan}', event)" title="Rejoindre ${chan}">${chan}</span>`;
+    });
+  }).join('');
+}
+
+export function getCompletableNicks() {
+  const s = state.currentServer, t = state.currentContextTarget, type = state.currentContextType;
+  if (!s || !t) return [];
+  const seen = new Set();
+  const out = [];
+  const push = (raw) => {
+    const clean = (raw || '').replace(/^[~&@%+]+/, '').trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) { seen.add(key); out.push(clean); }
+  };
+  if (type === 'channel') {
+    dedupeNicks(state.nicks[s]?.[t] || []).forEach(push);
+  } else if (type === 'pm') {
+    push(t);
+    const myNick = state.connectedServers[s]?.nick;
+    if (myNick) push(myNick);
+  }
+  return out.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+}
+
+export function createTabCompleter({ onRender, onClose } = {}) {
+  let tabState = null;
+
+  const reset = () => {
+    if (!tabState) return;
+    tabState = null;
+    if (onClose) onClose();
+  };
+
+  const apply = (input) => {
+    if (!tabState || !input) return;
+    const { prefix, matches, idx, suffix, isFirst } = tabState;
+    const nick = matches[idx];
+    const completion = isFirst ? `${nick}: ` : `${nick} `;
+    const newVal = prefix + completion + suffix.replace(/^\s+/, '');
+    const newPos = (prefix + completion).length;
+    input.value = newVal;
+    try { input.setSelectionRange(newPos, newPos); } catch (e) {}
+    tabState.lastValue = input.value;
+    tabState.lastCursor = newPos;
+    if (onRender) onRender(matches, idx);
+  };
+
+  const handleTab = (input, shiftKey = false) => {
+    if (!input) return;
+    const val = input.value || '';
+    const cursor = input.selectionStart ?? val.length;
+
+    if (
+      tabState &&
+      tabState.server === state.currentServer &&
+      tabState.target === state.currentContextTarget &&
+      val === tabState.lastValue &&
+      cursor === tabState.lastCursor
+    ) {
+      const delta = shiftKey ? -1 : 1;
+      tabState.idx = (tabState.idx + delta + tabState.matches.length) % tabState.matches.length;
+      apply(input);
+      return;
+    }
+
+    reset();
+    const before = val.slice(0, cursor);
+    const m = before.match(/(?:^|\s)([^\s]+)$/);
+    if (!m) return;
+    const word = m[1];
+    const wordStart = cursor - word.length;
+    const isFirst = wordStart === 0;
+    const wl = word.toLowerCase();
+    const matches = getCompletableNicks().filter(n => n.toLowerCase().startsWith(wl));
+    if (!matches.length) return;
+
+    tabState = {
+      prefix: before.slice(0, wordStart),
+      word,
+      matches,
+      idx: 0,
+      suffix: val.slice(cursor),
+      isFirst,
+      server: state.currentServer,
+      target: state.currentContextTarget,
+      lastValue: null,
+      lastCursor: null,
+    };
+    apply(input);
+  };
+
+  const selectIndex = (input, idx) => {
+    if (!tabState || !input || idx < 0 || idx >= tabState.matches.length) return;
+    tabState.idx = idx;
+    apply(input);
+    reset();
+    input.focus();
+  };
+
+  const attach = (input) => {
+    if (!input) return;
+    input.addEventListener('input', reset);
+    input.addEventListener('click', reset);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') return;
+      if (e.key === 'Shift' || e.key === 'Control' || e.key === 'Alt' || e.key === 'Meta') return;
+      reset();
+    });
+  };
+
+  return { handleTab, selectIndex, reset, attach };
+}
+
 export const irc = new IRC();
+
+window._joinChannel = (chan, event) => {
+  if (event) event.stopPropagation();
+  if (chan && chan.startsWith('#')) irc.handleInput(`/join ${chan}`);
+};

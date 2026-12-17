@@ -15,10 +15,10 @@ val tauriProperties = Properties().apply {
 
 android {
     compileSdk = 36
-    namespace = "com.jcc74.jcirc"
+    namespace = "com.jcc74.skirc"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.jcc74.jcirc"
+        applicationId = "com.jcc74.skirc"
         minSdk = 24
         targetSdk = 36
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()
@@ -67,4 +67,7 @@ dependencies {
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.0")
 }
 
-apply(from = "tauri.build.gradle.kts")
+val tauriBuildScript = file("tauri.build.gradle.kts")
+if (tauriBuildScript.exists()) {
+    apply(from = tauriBuildScript)
+}

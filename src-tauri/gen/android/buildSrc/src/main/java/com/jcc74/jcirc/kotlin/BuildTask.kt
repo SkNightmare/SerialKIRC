@@ -16,7 +16,13 @@ open class BuildTask : DefaultTask() {
 
     @TaskAction
     fun assemble() {
-        val executable = """C:\Program Files\nodejs\node""";
+        val defaultExec = if (Os.isFamily(Os.FAMILY_WINDOWS)) {
+            val winPath = """C:\Program Files\nodejs\node"""
+            if (File("$winPath.exe").exists() || File(winPath).exists()) winPath else "node"
+        } else {
+            "node"
+        }
+        val executable = (project.findProperty("tauri.android.nodeBinary") as? String) ?: defaultExec
         try {
             runTauriCli(executable)
         } catch (e: Exception) {
@@ -26,6 +32,8 @@ open class BuildTask : DefaultTask() {
                     "$executable.exe",
                     "$executable.cmd",
                     "$executable.bat",
+                    "node",
+                    "npx"
                 )
                 
                 var lastException: Exception = e
@@ -39,7 +47,19 @@ open class BuildTask : DefaultTask() {
                 }
                 throw lastException
             } else {
-                throw e;
+                val fallbacks = listOf("node", "nodejs", "npx", "tauri")
+                var lastException: Exception = e
+                for (fallback in fallbacks) {
+                    if (fallback != executable) {
+                        try {
+                            runTauriCli(fallback)
+                            return
+                        } catch (fallbackException: Exception) {
+                            lastException = fallbackException
+                        }
+                    }
+                }
+                throw lastException
             }
         }
     }
@@ -48,10 +68,17 @@ open class BuildTask : DefaultTask() {
         val rootDirRel = rootDirRel ?: throw GradleException("rootDirRel cannot be null")
         val target = target ?: throw GradleException("target cannot be null")
         val release = release ?: throw GradleException("release cannot be null")
-        val args = listOf("tauri", "android", "android-studio-script");
+        val projectDir = File(project.projectDir, rootDirRel)
+        val cliJs = File(projectDir, "node_modules/@tauri-apps/cli/tauri.js")
+
+        val args = if (cliJs.exists()) {
+            listOf(cliJs.absolutePath, "android", "android-studio-script")
+        } else {
+            listOf("tauri", "android", "android-studio-script")
+        }
 
         project.exec {
-            workingDir(File(project.projectDir, rootDirRel))
+            workingDir(projectDir)
             executable(executable)
             args(args)
             if (project.logger.isEnabled(LogLevel.DEBUG)) {

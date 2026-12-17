@@ -40,34 +40,34 @@
 
 /* ── Variables thème sombre ── */
 html.kiwi-dark {
-    --kiwi-bg:           #1a1a2e;
-    --kiwi-sidebar-bg:   #0d0d1a;
-    --kiwi-sidebar-text: #8888aa;
-    --kiwi-sidebar-active-bg: #1a1a3a;
-    --kiwi-sidebar-active-border: #5588ff;
-    --kiwi-main-bg:      #12121f;
-    --kiwi-header-bg:    #16162a;
-    --kiwi-header-border: #2a2a4a;
-    --kiwi-text:         #c8c8d8;
-    --kiwi-text-muted:   #666688;
-    --kiwi-input-bg:     #1a1a2e;
-    --kiwi-input-border: #3a3a5a;
-    --kiwi-accent:       #5588ff;
-    --kiwi-accent-hover: #6699ff;
-    --kiwi-unread:       #ff5566;
-    --kiwi-mention-bg:   #2a1800;
-    --kiwi-mention-border:#cc8800;
-    --kiwi-away-bg:      #2a2200;
-    --kiwi-away-border:  #6a5a00;
-    --kiwi-nl-bg:        #0d0d1a;
-    --kiwi-nl-border:    #2a2a4a;
-    --kiwi-border:       #2a2a4a;
-    --kiwi-system-color: #555577;
-    --kiwi-time-color:   #444466;
-    --kiwi-conn-bg:      #0d0d1a;
-    --kiwi-popup-bg:     #1a1a2e;
-    --kiwi-popup-border: #3a3a5a;
-    --kiwi-popup-shadow: rgba(0,0,0,0.5);
+    --kiwi-bg:           #151820;
+    --kiwi-sidebar-bg:   #10131a;
+    --kiwi-sidebar-text: #8e96aa;
+    --kiwi-sidebar-active-bg: #1e2536;
+    --kiwi-sidebar-active-border: #42b883;
+    --kiwi-main-bg:      #151820;
+    --kiwi-header-bg:    #12151d;
+    --kiwi-header-border: #252b3a;
+    --kiwi-text:         #dfe3ee;
+    --kiwi-text-muted:   #7c859b;
+    --kiwi-input-bg:     #1c202b;
+    --kiwi-input-border: #2d3446;
+    --kiwi-accent:       #42b883;
+    --kiwi-accent-hover: #36a372;
+    --kiwi-unread:       #ef4444;
+    --kiwi-mention-bg:   rgba(234, 179, 8, 0.12);
+    --kiwi-mention-border:#eab308;
+    --kiwi-away-bg:      rgba(202, 138, 4, 0.14);
+    --kiwi-away-border:  rgba(202, 138, 4, 0.4);
+    --kiwi-nl-bg:        #10131a;
+    --kiwi-nl-border:    #252b3a;
+    --kiwi-border:       #252b3a;
+    --kiwi-system-color: #707a92;
+    --kiwi-time-color:   #586178;
+    --kiwi-conn-bg:      #10131a;
+    --kiwi-popup-bg:     #191d27;
+    --kiwi-popup-border: #2f3648;
+    --kiwi-popup-shadow: rgba(0,0,0,0.55);
 }
 
 html, body {

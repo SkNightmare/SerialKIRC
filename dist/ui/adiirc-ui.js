@@ -1,5 +1,5 @@
 import { state, subscribe } from "../state.js";
-import { irc, getAvatarUrlForNick } from "../irc-core.js";
+import { irc, getAvatarUrlForNick, dedupeNicks, getHighestPrefix, linkifyChannels, createTabCompleter } from "../irc-core.js";
 
 let _rendered={server:null,target:null,type:null,count:0,lastLine:null};
 function _resetRender(){_rendered={server:null,target:null,type:null,count:0,lastLine:null};}
@@ -22,9 +22,23 @@ function avSpan(nick,isSelf,size=22){
     return`<span style="display:inline-flex;width:${size}px;height:${size}px;border-radius:50%;background:${color};align-items:center;justify-content:center;font-size:${Math.round(size*0.5)}px;font-weight:700;color:#fff;vertical-align:middle;margin-right:4px;">${init}</span>`;
 }
 
+const tabCompleter=createTabCompleter({
+    onRender:(matches,currentIdx)=>{
+        const bar=document.getElementById('adiirc-tab-bar');if(!bar)return;
+        bar.innerHTML=matches.map((nick,i)=>{
+            const color=genderColor(nick);
+            return`<div class="adiirc-tab-chip ${i===currentIdx?'active':''}" style="${i===currentIdx?'':'color:'+color+';'}" onmousedown="event.preventDefault()" onclick="window._aiTabSelect(${i})">${avSpan(nick,false,16)}${nick}</div>`;
+        }).join('');
+        bar.style.display='flex';
+    },
+    onClose:()=>{const bar=document.getElementById('adiirc-tab-bar');if(bar)bar.style.display='none';}
+});
+window._aiTabSelect=(idx)=>{tabCompleter.selectIndex(document.getElementById('adiirc-input'),idx);};
+
 export function renderAdiirc(){
     const app=document.getElementById('app');if(!app)return;
     _resetRender();
+    tabCompleter.reset();
     app.innerHTML=`
     <div class="adiirc-root">
         <div class="adiirc-sidebar">
@@ -40,6 +54,7 @@ export function renderAdiirc(){
             </div>
             <div class="adiirc-away-bar" id="adiirc-away-bar" style="display:none;"></div>
             <div class="adiirc-log" id="adiirc-log"></div>
+            <div class="adiirc-tab-bar" id="adiirc-tab-bar"></div>
             <div class="adiirc-input-row">
                 <input class="adiirc-input" id="adiirc-input" placeholder="Message..." autocomplete="off">
                 <button class="adiirc-send" id="adiirc-send">Envoyer</button>
@@ -55,9 +70,13 @@ export function renderAdiirc(){
     };
 
     const input=document.getElementById('adiirc-input');
-    const sendMsg=()=>{const v=input.value.trim();if(!v)return;irc.handleInput(v);input.value='';};
+    tabCompleter.attach(input);
+    const sendMsg=()=>{const v=input.value.trim();if(!v)return;tabCompleter.reset();irc.handleInput(v);input.value='';};
     document.getElementById('adiirc-send').onclick=sendMsg;
-    input.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();sendMsg();}});
+    input.addEventListener('keydown',(e)=>{
+        if(e.key==='Enter'){e.preventDefault();sendMsg();return;}
+        if(e.key==='Tab'){e.preventDefault();tabCompleter.handleTab(input,e.shiftKey);return;}
+    });
 
     updateAdiirc();
 }
@@ -65,10 +84,11 @@ export function renderAdiirc(){
 subscribe(updateAdiirc);
 
 function buildLine(raw,myNick){
-    const mm=raw.match(/&lt;([^&]+)&gt;/);if(!mm)return`<div class="ai-line ai-system">${raw}</div>`;
-    const nick=mm[1],isSelf=nick==='Moi',color=isSelf?'#4ac7a1':genderColor(nick);
+    const mm=raw.match(/&lt;([^&]+)&gt;/);if(!mm)return`<div class="ai-line ai-system">${linkifyChannels(raw)}</div>`;
+    const nick=mm[1],isSelf=nick==='Moi'||(!!myNick&&myNick!=='—'&&nick.toLowerCase()===myNick.toLowerCase()),color=isSelf?'#4ac7a1':genderColor(nick);
     const isMention=myNick&&!isSelf&&raw.toLowerCase().includes(myNick.toLowerCase());
-    return`<div class="ai-line${isMention?' ai-mention':''}${isSelf?' ai-self':''}">${avSpan(nick,isSelf,20)}<span class="ai-nick" style="color:${color};" onclick="window._aiNickClick('${nick.replace(/'/g,"\\'")}')">&lt;${nick}&gt;</span> ${raw.replace(/^\[\d{2}:\d{2}\]\s*/,'').replace(/&lt;[^&]+&gt;\s*/,'')}</div>`;
+    const body=linkifyChannels(raw.replace(/^\[\d{2}:\d{2}\]\s*/,'').replace(/&lt;[^&]+&gt;\s*/,''));
+    return`<div class="ai-line${isMention?' ai-mention':''}${isSelf?' ai-self':''}">${avSpan(nick,isSelf,20)}<span class="ai-nick" style="color:${color};" onclick="window._aiNickClick('${nick.replace(/'/g,"\\'")}')">&lt;${nick}&gt;</span> ${body}</div>`;
 }
 
 window._aiNickClick=(nick)=>{
@@ -88,20 +108,31 @@ function updateAdiirc(){
     // Sidebar
     const sl=document.getElementById('adiirc-server-list');
     if(sl){
-        let html='';
+        let html=`<button onclick="window.openConnectModal?.()" style="width:100%;margin-bottom:6px;padding:7px 10px;background:#1e2638;border:1px solid #2e3850;color:#4ac7a1;border-radius:6px;cursor:pointer;font-family:inherit;font-size:12px;font-weight:700;text-align:left;">+ Ajouter un serveur</button>`;
         Object.keys(state.connectedServers).forEach(srv=>{
+            const srvObj=state.connectedServers[srv];
+            const srvLabel=srvObj?.label||srv.split(':')[0];
+            const srvNick=srvObj?.nick||'';
+            const srvEsc=srv.replace(/'/g,"\\'");
             const srvActive=s===srv&&type==='server';
-            html+=`<div class="ai-chan-item ${srvActive?'active':''}" onclick="window.setCtx('${srv}','${srv}','server');">[S] ${srv.split(':')[0]}</div>`;
+            html+=`<div class="ai-chan-item ${srvActive?'active':''}" style="margin-top:4px;background:${srvActive?'#1f2940':'#161b28'};border-bottom:1px solid #202738;" onclick="window.setCtx('${srvEsc}','${srvEsc}','server');">
+                <span style="width:7px;height:7px;border-radius:50%;background:#42b883;flex-shrink:0;"></span>
+                <span style="overflow:hidden;text-overflow:ellipsis;font-weight:700;color:#e6ebf5;">${srvLabel}</span>
+                ${srvNick?`<span style="font-size:10px;color:#7c859b;margin-left:2px;">(${srvNick})</span>`:''}
+                <span class="ai-close" title="Deconnecter ce serveur" onclick="window.disconnectServer('${srvEsc}',event)">x</span>
+            </div>`;
             if(state.messages[srv])Object.keys(state.messages[srv]).forEach(chan=>{
                 const isActive=s===srv&&t===chan&&type==='channel',unread=state.unread[srv]?.[chan]||0;
-                html+=`<div class="ai-chan-item ${isActive?'active':''} ${unread>0?'has-unread':''}" onclick="window.setCtx('${srv}','${chan}','channel');">
-                    # ${chan}${unread>0?` (${unread})`:''} <span class="ai-close" onclick="window.closeTab('${srv}','${chan}','channel',event)">x</span>
+                const chanEsc=chan.replace(/'/g,"\\'");
+                html+=`<div class="ai-chan-item ${isActive?'active':''} ${unread>0?'has-unread':''}" style="padding-left:18px;" onclick="window.setCtx('${srvEsc}','${chanEsc}','channel');">
+                    # ${chan}${unread>0?` (${unread})`:''} <span class="ai-close" onclick="window.closeTab('${srvEsc}','${chanEsc}','channel',event)">x</span>
                 </div>`;
             });
             if(state.privates[srv])Object.keys(state.privates[srv]).forEach(nick=>{
                 const isActive=s===srv&&t===nick&&type==='pm',unread=state.unread[srv]?.[nick]||0;
-                html+=`<div class="ai-chan-item ${isActive?'active':''} ${unread>0?'has-unread':''}" onclick="window.setCtx('${srv}','${nick}','pm');">
-                    [PM] ${nick}${unread>0?` (${unread})`:''} <span class="ai-close" onclick="window.closeTab('${srv}','${nick}','pm',event)">x</span>
+                const nickEsc=nick.replace(/'/g,"\\'");
+                html+=`<div class="ai-chan-item ${isActive?'active':''} ${unread>0?'has-unread':''}" style="padding-left:18px;" onclick="window.setCtx('${srvEsc}','${nickEsc}','pm');">
+                    [PM] ${nick}${unread>0?` (${unread})`:''} <span class="ai-close" onclick="window.closeTab('${srvEsc}','${nickEsc}','pm',event)">x</span>
                 </div>`;
             });
         });
@@ -113,8 +144,12 @@ function updateAdiirc(){
     if(nl){
         if(type==='channel'&&s&&t){
             nl.style.display='block';
-            const nicks=state.nicks[s]?.[t]||[];
-            nl.innerHTML=nicks.map(raw=>{const n=raw.replace(/^[~&@%+]/,''),prefix=raw.match(/^([~&@%+])/)?.[1]||'';return`<div class="ai-nick-item" onclick="window._aiNickClick('${n.replace(/'/g,"\\'")}')">${prefix?`<span style="color:#e67e22;">${prefix}</span>`:''} ${avSpan(n,false,18)} <span style="color:${genderColor(n)};">${n}</span></div>`;}).join('');
+            const nicks=dedupeNicks(state.nicks[s]?.[t]||[]);
+            const ops=[],hops=[],vops=[],users=[];
+            const pm={'~':'op','&':'op','@':'op','%':'hop','+':'vop'};
+            nicks.forEach(raw=>{const prefix=getHighestPrefix(raw),g=pm[prefix]||'user',n=raw.replace(/^[~&@%+]+/,'');const item={prefix,n};if(g==='op')ops.push(item);else if(g==='hop')hops.push(item);else if(g==='vop')vops.push(item);else users.push(item);});
+            const renderGroup=(label,list,pColor)=>!list.length?'':`<div class="ai-nick-group">${label} (${list.length})</div>`+list.map(({prefix,n})=>`<div class="ai-nick-item" onclick="window._aiNickClick('${n.replace(/'/g,"\\'")}')">${prefix?`<span style="color:${pColor};font-weight:700;">${prefix}</span>`:''}${avSpan(n,false,18)}<span style="color:${genderColor(n)};overflow:hidden;text-overflow:ellipsis;">${n}</span></div>`).join('');
+            nl.innerHTML=renderGroup('Operateurs',ops,'#f59e0b')+renderGroup('Demi-ops',hops,'#a855f7')+renderGroup('Voiced',vops,'#22c55e')+renderGroup('Utilisateurs',users,'transparent');
         } else { nl.style.display='none'; }
     }
 

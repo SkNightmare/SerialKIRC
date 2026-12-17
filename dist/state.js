@@ -13,14 +13,16 @@ export const state = {
   blockAll: false,
   friends: [],
 
-  // ── Away ──────────────────────────────────────────────────────
+  // ── Away (isolé par serveur) ──────────────────────────────────
   away: false,
   awayTextbox: "",
   awayMessage: "",
+  awayByServer: {},
   awayReplies: {},
 
-  // ── Profils WHOIS ─────────────────────────────────────────────
+  // ── Profils WHOIS (isolés par serveur) ────────────────────────
   userProfiles: {},
+  userProfilesByServer: {},
 
   // ── Statut identified + glist par nick (WHOIS) ───────────────
   // { serverId: { nickLow: { identified: bool, glistNick: string|null } } }
@@ -71,7 +73,21 @@ export const state = {
   },
 };
 
+export function syncActiveServerState() {
+  const srv = state.currentServer;
+  const aw = (srv && state.awayByServer[srv]) || { away: false, textbox: "", message: "" };
+  state.away        = !!aw.away;
+  state.awayTextbox = aw.textbox || "";
+  state.awayMessage = aw.message || "";
+  state.userProfiles = (srv && state.userProfilesByServer[srv]) ? state.userProfilesByServer[srv] : {};
+}
+
+export function getUserProfile(serverId, nick) {
+  if (!serverId || !nick) return null;
+  return state.userProfilesByServer[serverId]?.[nick.toLowerCase()] || null;
+}
+
 let listeners = [];
 export const subscribe = (fn) => listeners.push(fn);
-export const update   = () => listeners.forEach(fn => fn());
+export const update   = () => { syncActiveServerState(); listeners.forEach(fn => fn()); };
 export const setUI    = (uiName) => { state.currentUI = uiName; update(); };

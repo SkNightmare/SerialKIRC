@@ -1,11 +1,13 @@
 {
   "name": "JcBuilder",
-  "version": "1.0.0",
+  "version": "0.9.0",
   "private": true,
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",
-    "build": "tauri build"
+    "build": "tauri build",
+    "build:linux": "tauri build",
+    "build:android": "tauri android build"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.10.1"

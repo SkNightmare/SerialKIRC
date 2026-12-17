@@ -2,12 +2,34 @@
 <html lang="fr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
     <title>SKIRC</title>
-    <link rel="stylesheet" href="css/adiirc.css">
+    <link id="theme-link" rel="stylesheet" href="css/adiirc.css">
     <style>
-        body, html, #app { margin: 0; padding: 0; height: 100%; background: #000; color: white; overflow: hidden; }
-        .active { background: #005a9e; }
+        *, *::before, *::after { box-sizing: border-box; }
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            height: 100dvh;
+            background: #000;
+            color: white;
+            overflow: hidden;
+            -webkit-text-size-adjust: 100%;
+            text-size-adjust: 100%;
+            -webkit-tap-highlight-color: transparent;
+            touch-action: manipulation;
+        }
+        #app {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            height: 100dvh;
+            overflow: hidden;
+            position: relative;
+        }
     </style>
 </head>
 <body>

@@ -3,17 +3,9 @@ import { irc } from "./irc-core.js";
 import { renderAdiirc } from "./ui/adiirc-ui.js";
 import { renderKiwi }   from "./ui/kiwi-ui.js";
 import { renderMobile } from "./ui/mobile-ui.js";
+import { isMobile }     from "./platform.js";
 
-// ── Détection mobile ─────────────────────────────────────────────
-function isMobile() {
-    const ua = navigator.userAgent.toLowerCase();
-    return /android|iphone|ipad|ipod|mobile/.test(ua) ||
-           window.__TAURI_INTERNALS__?.metadata?.currentPlatform === 'android' ||
-           window.__TAURI_INTERNALS__?.metadata?.currentPlatform === 'ios' ||
-           (window.innerWidth <= 600 && 'ontouchstart' in window);
-}
-
-// ── Thème KiwiIRC dark ───────────────────────────────────────────
+// ── Thème KiwiIRC ───────────────────────────────────────────
 let kiwiDark = localStorage.getItem('kiwi-dark') === 'true';
 function applyKiwiDark() {
     if (kiwiDark) document.documentElement.classList.add('kiwi-dark');
@@ -60,13 +52,7 @@ async function initApp() {
     await irc.init();
 
     const defaultUI = isMobile() ? 'mobile' : 'adiirc';
-    state.currentUI  = defaultUI;
-
-    if (defaultUI === 'mobile') {
-        document.body.classList.add('no-menubar');
-    } else {
-        renderGlobalMenu();
-    }
+    state.currentUI = defaultUI;
     window.switchUI(defaultUI);
 }
 
@@ -133,9 +119,10 @@ function renderGlobalMenu() {
         <div class="menu-item">
             <span class="menu-title">Serveur</span>
             <div class="menu-dropdown">
-                <div class="menu-option" onclick="window.showConnectBar?.()">Connexion...</div>
+                <div class="menu-option" onclick="window.openConnectModal()">+ Ajouter un serveur...</div>
                 <div class="menu-option" onclick="window.openProfilePopup()">Identite...</div>
-                <div class="menu-option" onclick="irc.handleInput('/quit')">Quitter</div>
+                <div class="menu-separator"></div>
+                <div class="menu-option" onclick="window.disconnectServer?.(window._getCurrentServer?.())">Deconnecter ce serveur</div>
             </div>
         </div>`;
     document.body.prepend(menuBar);
@@ -294,15 +281,74 @@ window.removeFriend=async(nick)=>{state.friends=state.friends.filter(n=>n!==nick
 // ════════════════════════════════════════════════════════════════
 window.openProfilePopup=()=>{if(document.getElementById("profile-overlay"))return;const overlay=document.createElement("div");overlay.id="profile-overlay";overlay.innerHTML=`<div id="profile-popup"><div id="profile-title">Identite IRC</div><label for="profile-realname">Nom reel :</label><input id="profile-realname" type="text" value="${state.realname}" placeholder="Votre nom reel..." autocomplete="off"><p class="profile-hint">Sera utilise lors des prochaines connexions.</p><div id="profile-status"></div><div id="profile-buttons"><button id="profile-cancel">Annuler</button><button id="profile-save">Enregistrer</button></div></div>`;document.body.appendChild(overlay);const statusEl=()=>document.getElementById("profile-status");document.getElementById("profile-cancel").onclick=()=>overlay.remove();overlay.onclick=(e)=>{if(e.target===overlay)overlay.remove();};document.getElementById("profile-save").onclick=async()=>{const val=document.getElementById("profile-realname").value.trim();if(!val)return;state.realname=val;try{await persistConfig();statusEl().textContent="OK Enregistre.";statusEl().style.color="#4ac7a1";setTimeout(()=>overlay.remove(),800);}catch(e){statusEl().textContent="Erreur : "+e;statusEl().style.color="#ff5555";}};document.getElementById("profile-realname").onkeypress=(e)=>{if(e.key==="Enter")document.getElementById("profile-save").click();};setTimeout(()=>document.getElementById("profile-realname").focus(),50);};
 
+window._getCurrentServer = () => state.currentServer;
+
+window.openConnectModal = () => {
+    const overlay = createOverlay("connect-modal-overlay");
+    if (!overlay) return;
+    const connectedCount = Object.keys(state.connectedServers).length;
+    overlay.innerHTML = `
+        <div class="social-popup" style="width:380px;">
+            <div class="social-title">${connectedCount > 0 ? 'Ajouter un serveur IRC' : 'Connexion serveur IRC'}</div>
+            <label style="color:#9aa3b8;font-size:12px;font-weight:600;">Adresse du serveur</label>
+            <input id="cm-host" class="social-input" value="${state.defaultHost || 'irc.chaat.fr'}" placeholder="ex: irc.libera.chat" autocomplete="off" spellcheck="false">
+            <div style="display:flex;gap:10px;align-items:center;">
+                <div style="flex:1;display:flex;flex-direction:column;gap:4px;">
+                    <label style="color:#9aa3b8;font-size:12px;font-weight:600;">Port</label>
+                    <input id="cm-port" class="social-input" type="number" value="${state.defaultPort || '6697'}">
+                </div>
+                <label style="display:flex;align-items:center;gap:6px;margin-top:18px;cursor:pointer;color:#d0d5e2;font-size:13px;">
+                    <input type="checkbox" id="cm-ssl" ${state.defaultSsl !== false ? 'checked' : ''} style="width:16px;height:16px;accent-color:#42b883;"> SSL / TLS
+                </label>
+            </div>
+            <label style="color:#9aa3b8;font-size:12px;font-weight:600;">Pseudo</label>
+            <input id="cm-nick" class="social-input" value="${state.defaultNick || 'SKIRC_User'}" placeholder="Votre pseudo..." autocomplete="off" spellcheck="false">
+            <div class="social-footer" style="margin-top:6px;">
+                <button class="social-btn-close" id="cm-cancel">Annuler</button>
+                <button class="social-btn-add" id="cm-go">Connecter</button>
+            </div>
+        </div>`;
+    const doConnect = () => {
+        const host = document.getElementById("cm-host").value.trim();
+        const port = document.getElementById("cm-port").value.trim();
+        const ssl  = document.getElementById("cm-ssl").checked;
+        const nick = document.getElementById("cm-nick").value.trim();
+        if (!host || !port || !nick) return;
+        overlay.remove();
+        irc.connect(host, port, ssl, nick);
+    };
+    document.getElementById("cm-go").onclick = doConnect;
+    document.getElementById("cm-cancel").onclick = () => overlay.remove();
+    ["cm-host", "cm-port", "cm-nick"].forEach(id => {
+        document.getElementById(id).onkeypress = (e) => { if (e.key === "Enter") doConnect(); };
+    });
+    setTimeout(() => document.getElementById("cm-host").focus(), 40);
+};
+
 // ════════════════════════════════════════════════════════════════
 // SWITCH UI
 // ════════════════════════════════════════════════════════════════
 window.switchUI = (ui) => {
-    setUI(ui); loadTheme(ui);
+    if (isMobile() && ui !== 'mobile') {
+        ui = 'mobile';
+    }
+    setUI(ui);
+    loadTheme(ui);
+    const oldMenu = document.querySelector(".global-menubar");
+    if (ui === 'mobile') {
+        document.body.classList.add('no-menubar');
+        if (oldMenu) oldMenu.remove();
+    } else {
+        document.body.classList.remove('no-menubar');
+        renderGlobalMenu();
+    }
     const app = document.getElementById("app");
-    if (app) app.innerHTML = "";
-    if      (ui==='adiirc') { renderGlobalMenu(); renderAdiirc(); }
-    else if (ui==='kiwi')   { renderGlobalMenu(); renderKiwi();   }
+    if (app) {
+        app.innerHTML = "";
+        app.style.height = "";
+    }
+    if      (ui==='adiirc') { renderAdiirc(); }
+    else if (ui==='kiwi')   { renderKiwi();   }
     else if (ui==='mobile') { renderMobile(); }
 };
 
@@ -311,68 +357,105 @@ window.switchUI = (ui) => {
 // ════════════════════════════════════════════════════════════════
 const style = document.createElement('style');
 style.textContent = `
-body,html{margin:0;padding:0;height:100vh;width:100vw;overflow:hidden;background:#000;}
-.global-menubar{display:flex;background:#222;color:#ccc;font-family:'Segoe UI',sans-serif;font-size:12px;border-bottom:1px solid #333;height:25px;box-sizing:border-box;align-items:center;padding-left:10px;position:relative;z-index:9999;}
-#app{height:calc(100vh - 25px);width:100vw;position:relative;}
-.menu-item{position:relative;padding:0 10px;cursor:default;height:100%;display:flex;align-items:center;}
-.menu-item:hover{background:#444;color:#fff;}
-.menu-dropdown{display:none;position:absolute;top:25px;left:0;background:#222;border:1px solid #444;min-width:180px;box-shadow:0 4px 8px rgba(0,0,0,.5);}
-.menu-item:hover .menu-dropdown{display:block;}
-.menu-option{padding:8px 12px;cursor:pointer;}
-.menu-option:hover{background:#0078d7;color:#fff;}
-.menu-separator{height:1px;background:#333;margin:3px 0;}
-.social-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99999;display:flex;align-items:center;justify-content:center;}
-.social-popup{background:#1e1e1e;border:1px solid #444;border-radius:6px;padding:20px 24px;width:340px;max-height:480px;display:flex;flex-direction:column;gap:12px;color:#ccc;font-family:'Segoe UI',sans-serif;font-size:13px;}
-.social-title{font-size:15px;font-weight:700;color:#fff;border-bottom:1px solid #333;padding-bottom:8px;}
-.social-blockall-row{background:#2a2a2a;border:1px solid #3a3a3a;border-radius:4px;padding:8px 12px;}
-.social-blockall-label{display:flex;align-items:center;gap:8px;cursor:pointer;color:#eee;font-weight:700;font-size:13px;}
-.social-blockall-label input[type=checkbox]{width:15px;height:15px;cursor:pointer;accent-color:#e05555;}
-.social-hint{color:#888;font-weight:normal;font-size:11px;}
-.social-add-row{display:flex;gap:8px;}
-.social-input{flex:1;background:#0a0a0a;border:1px solid #555;color:#fff;padding:6px 10px;font-size:13px;border-radius:3px;outline:none;min-width:0;}
-.social-input:focus{border-color:#0078d7;}
-.social-btn-add{background:#0078d7;color:#fff;border:none;border-radius:3px;padding:6px 14px;cursor:pointer;font-size:12px;flex-shrink:0;}
-.social-btn-add:hover{background:#005fa3;}
-.social-list{list-style:none;padding:0;margin:0;overflow-y:auto;flex:1;border:1px solid #2a2a2a;border-radius:4px;background:#111;min-height:60px;}
-.social-list-item{display:flex;justify-content:space-between;align-items:center;padding:6px 12px;border-bottom:1px solid #1e1e1e;}
-.social-list-item:last-child{border-bottom:none;}
-.social-list-item:hover{background:#1a1a1a;}
-.social-nick{font-size:13px;color:#ddd;}
-.social-btn-remove{background:none;border:none;color:#ff5555;cursor:pointer;font-size:13px;padding:0 4px;}
-.social-btn-remove:hover{color:#ff0000;}
-.social-empty{padding:12px;color:#555;font-style:italic;text-align:center;}
-.social-footer{display:flex;justify-content:flex-end;align-items:center;gap:8px;}
-.social-btn-close{background:#333;color:#ccc;border:none;border-radius:3px;padding:5px 14px;cursor:pointer;font-size:12px;}
-.social-btn-close:hover{background:#444;}
-.connmsg-info{background:#1a1a1a;border:1px solid #2a2a2a;border-radius:4px;padding:8px 10px;font-size:11px;color:#888;line-height:1.6;}
-.connmsg-info code{background:#2a2a2a;color:#4ac7a1;padding:1px 4px;border-radius:3px;font-family:monospace;font-size:11px;}
-.connmsg-item{gap:8px!important;}
-.connmsg-num{min-width:20px;height:20px;background:#2a2a2a;color:#666;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;flex-shrink:0;}
-.connmsg-text{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:monospace;font-size:12px;color:#ddd;}
-.connmsg-actions{display:flex;align-items:center;gap:3px;flex-shrink:0;}
-.connmsg-move-btn{background:#2a2a2a;border:1px solid #3a3a3a;color:#888;width:22px;height:22px;border-radius:3px;cursor:pointer;font-size:10px;padding:0;display:flex;align-items:center;justify-content:center;}
-.connmsg-move-btn:hover:not(:disabled){background:#3a3a3a;color:#fff;}
-.connmsg-move-btn:disabled{opacity:0.3;cursor:default;}
-.connmsg-hint{font-size:11px;color:#555;font-style:italic;}
-.av-section-title{font-size:11px;font-weight:700;color:#666;text-transform:uppercase;letter-spacing:.5px;}
-.av-my-row{display:flex;gap:10px;align-items:flex-start;}
-.av-preview{width:52px;height:52px;border-radius:50%;object-fit:cover;border:2px solid #444;flex-shrink:0;}
-.av-my-inputs{display:flex;flex-direction:column;gap:6px;flex:1;min-width:0;}
-.av-add-row{display:flex;gap:6px;}
-.av-list-thumb{width:28px;height:28px;border-radius:50%;object-fit:cover;border:1px solid #333;flex-shrink:0;}
-#profile-overlay{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:99999;display:flex;align-items:center;justify-content:center;}
-#profile-popup{background:#1e1e1e;border:1px solid #444;border-radius:6px;padding:20px 24px;min-width:320px;display:flex;flex-direction:column;gap:10px;color:#ccc;font-family:'Segoe UI',sans-serif;font-size:13px;}
-#profile-title{font-size:15px;font-weight:700;color:#fff;border-bottom:1px solid #333;padding-bottom:8px;}
-#profile-popup label{color:#aaa;font-size:12px;}
-#profile-realname{background:#0a0a0a;border:1px solid #555;color:#fff;padding:6px 10px;font-size:13px;border-radius:3px;outline:none;width:100%;box-sizing:border-box;}
-#profile-realname:focus{border-color:#0078d7;}
-.profile-hint{margin:0;color:#666;font-size:11px;font-style:italic;}
-#profile-status{font-size:12px;min-height:16px;}
-#profile-buttons{display:flex;gap:8px;justify-content:flex-end;margin-top:6px;}
-#profile-buttons button{padding:5px 14px;border:none;border-radius:3px;cursor:pointer;font-size:12px;}
-#profile-cancel{background:#333;color:#ccc;} #profile-cancel:hover{background:#444;}
-#profile-save{background:#0078d7;color:#fff;} #profile-save:hover{background:#005fa3;}
-body.no-menubar #app { height: 100vh !important; }
+*, *::before, *::after { box-sizing: border-box; }
+body, html {
+    margin: 0; padding: 0;
+    height: 100%; height: 100dvh;
+    width: 100%;
+    overflow: hidden; background: #000;
+    -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+}
+.global-menubar {
+    display: flex; background: #141720; color: #c8cdd8;
+    font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif; font-size: 12px; font-weight: 500;
+    border-bottom: 1px solid #262b38; height: 30px;
+    box-sizing: border-box; align-items: center; padding-left: 8px; gap: 2px;
+    position: relative; z-index: 9999; user-select: none;
+}
+#app {
+    height: calc(100% - 30px); height: calc(100dvh - 30px);
+    width: 100%; position: relative; box-sizing: border-box;
+}
+body.no-menubar #app {
+    height: 100% !important; height: 100dvh !important;
+    width: 100% !important;
+}
+.menu-item { position: relative; padding: 0 10px; cursor: pointer; height: 24px; border-radius: 5px; display: flex; align-items: center; transition: background 0.15s, color 0.15s; }
+.menu-item:hover { background: #262c3d; color: #fff; }
+.menu-dropdown { display: none; position: absolute; top: 26px; left: 0; background: #1a1e29; border: 1px solid #2e3547; border-radius: 8px; padding: 4px; min-width: 190px; box-shadow: 0 10px 28px rgba(0,0,0,.55); }
+.menu-item:hover .menu-dropdown { display: block; }
+.menu-option { padding: 7px 10px; border-radius: 5px; cursor: pointer; transition: background 0.12s, color 0.12s; }
+.menu-option:hover { background: #3b82f6; color: #fff; }
+.menu-separator { height: 1px; background: #2a3040; margin: 4px 6px; }
+.social-overlay { position: fixed; inset: 0; background: rgba(6,8,14,.68); backdrop-filter: blur(4px); z-index: 99999; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+.social-popup { background: #191d27; border: 1px solid #2f3648; border-radius: 12px; padding: 20px 22px; width: 360px; max-width: calc(100vw - 32px); max-height: 90vh; max-height: 90dvh; display: flex; flex-direction: column; gap: 12px; color: #d0d5e2; font-family: 'Segoe UI', -apple-system, sans-serif; font-size: 13px; box-sizing: border-box; box-shadow: 0 18px 48px rgba(0,0,0,.55); }
+.social-title { font-size: 16px; font-weight: 700; color: #fff; border-bottom: 1px solid #282f40; padding-bottom: 10px; }
+.social-blockall-row { background: #222736; border: 1px solid #30384c; border-radius: 8px; padding: 9px 12px; }
+.social-blockall-label { display: flex; align-items: center; gap: 8px; cursor: pointer; color: #eef1f7; font-weight: 600; font-size: 13px; }
+.social-blockall-label input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; accent-color: #ef4444; }
+.social-hint { color: #8b93a7; font-weight: normal; font-size: 11px; }
+.social-add-row { display: flex; gap: 8px; }
+.social-input { flex: 1; background: #10131a; border: 1px solid #31394d; color: #fff; padding: 8px 11px; font-size: 15px; border-radius: 7px; outline: none; min-width: 0; box-sizing: border-box; transition: border-color 0.15s; }
+.social-input:focus { border-color: #42b883; }
+.social-btn-add { background: #42b883; color: #fff; border: none; border-radius: 7px; padding: 8px 14px; cursor: pointer; font-size: 13px; font-weight: 600; flex-shrink: 0; transition: background 0.15s, transform 0.1s; }
+.social-btn-add:hover { background: #36a372; }
+.social-btn-add:active { transform: scale(0.97); }
+.social-list { list-style: none; padding: 4px; margin: 0; overflow-y: auto; flex: 1; border: 1px solid #262c3c; border-radius: 8px; background: #11141c; min-height: 64px; }
+.social-list-item { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; border-radius: 6px; border-bottom: 1px solid #1b202d; }
+.social-list-item:last-child { border-bottom: none; }
+.social-list-item:hover { background: #1b202d; }
+.social-nick { font-size: 13px; color: #e2e6f0; }
+.social-btn-remove { background: none; border: none; color: #f87171; cursor: pointer; font-size: 14px; font-weight: 700; padding: 2px 6px; border-radius: 4px; }
+.social-btn-remove:hover { background: rgba(248,113,113,0.15); color: #ef4444; }
+.social-empty { padding: 14px; color: #646c80; font-style: italic; text-align: center; }
+.social-footer { display: flex; justify-content: flex-end; align-items: center; gap: 8px; }
+.social-btn-close { background: #2a3040; color: #d0d5e2; border: none; border-radius: 7px; padding: 7px 14px; cursor: pointer; font-size: 12px; font-weight: 600; transition: background 0.15s; }
+.social-btn-close:hover { background: #373f54; color: #fff; }
+.connmsg-info { background: #141822; border: 1px solid #262d3e; border-radius: 8px; padding: 9px 11px; font-size: 11px; color: #949cb0; line-height: 1.6; }
+.connmsg-info code { background: #232a3b; color: #4ac7a1; padding: 2px 5px; border-radius: 4px; font-family: monospace; font-size: 11px; }
+.connmsg-item { gap: 8px !important; }
+.connmsg-num { min-width: 20px; height: 20px; background: #252c3d; color: #8c95aa; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; flex-shrink: 0; }
+.connmsg-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: monospace; font-size: 12px; color: #e2e6f0; }
+.connmsg-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.connmsg-move-btn { background: #252c3d; border: 1px solid #353e54; color: #9aa3b8; width: 24px; height: 24px; border-radius: 5px; cursor: pointer; font-size: 10px; padding: 0; display: flex; align-items: center; justify-content: center; }
+.connmsg-move-btn:hover:not(:disabled) { background: #353e54; color: #fff; }
+.connmsg-move-btn:disabled { opacity: 0.3; cursor: default; }
+.connmsg-hint { font-size: 11px; color: #6c7488; font-style: italic; }
+.av-section-title { font-size: 11px; font-weight: 700; color: #7c859b; text-transform: uppercase; letter-spacing: .6px; }
+.av-my-row { display: flex; gap: 10px; align-items: flex-start; }
+.av-preview { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 2px solid #42b883; flex-shrink: 0; }
+.av-my-inputs { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+.av-add-row { display: flex; gap: 6px; }
+.av-list-thumb { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; border: 1px solid #30384c; flex-shrink: 0; }
+#profile-overlay { position: fixed; inset: 0; background: rgba(6,8,14,.68); backdrop-filter: blur(4px); z-index: 99999; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+#profile-popup { background: #191d27; border: 1px solid #2f3648; border-radius: 12px; padding: 20px 22px; width: min(360px, calc(100vw - 32px)); max-width: calc(100vw - 32px); display: flex; flex-direction: column; gap: 10px; color: #d0d5e2; font-family: 'Segoe UI', -apple-system, sans-serif; font-size: 13px; box-sizing: border-box; box-shadow: 0 18px 48px rgba(0,0,0,.55); }
+#profile-title { font-size: 16px; font-weight: 700; color: #fff; border-bottom: 1px solid #282f40; padding-bottom: 10px; }
+#profile-popup label { color: #9aa3b8; font-size: 12px; font-weight: 600; }
+#profile-realname { background: #10131a; border: 1px solid #31394d; color: #fff; padding: 8px 11px; font-size: 16px; border-radius: 7px; outline: none; width: 100%; box-sizing: border-box; }
+#profile-realname:focus { border-color: #42b883; }
+.profile-hint { margin: 0; color: #757e93; font-size: 11px; font-style: italic; }
+#profile-status { font-size: 12px; min-height: 16px; }
+#profile-buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
+#profile-buttons button { padding: 7px 14px; border: none; border-radius: 7px; cursor: pointer; font-size: 12px; font-weight: 600; }
+#profile-cancel { background: #2a3040; color: #d0d5e2; } #profile-cancel:hover { background: #373f54; color: #fff; }
+#profile-save { background: #42b883; color: #fff; } #profile-save:hover { background: #36a372; }
+.irc-chan-link { color: #4ac7a1; text-decoration: underline; cursor: pointer; font-weight: 600; border-radius: 3px; padding: 0 2px; transition: background 0.12s, color 0.12s; }
+.irc-chan-link:hover { color: #7df0ca; background: rgba(74,199,161,0.14); }
 `;
 document.head.appendChild(style);
+
+if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => {
+        if (state.currentUI === 'mobile') {
+            const app = document.getElementById("app");
+            if (app) {
+                app.style.height = `${window.visualViewport.height}px`;
+            }
+            const log = document.getElementById("m-log");
+            if (log) log.scrollTop = log.scrollHeight;
+        }
+    });
+}
+
 initApp();

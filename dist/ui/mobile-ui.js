@@ -1,5 +1,5 @@
 import { state, subscribe } from "../state.js";
-import { irc, getAvatarUrlForNick } from "../irc-core.js";
+import { irc, getAvatarUrlForNick, dedupeNicks, getHighestPrefix, linkifyChannels, createTabCompleter } from "../irc-core.js";
 
 const IRC_COLORS=[
     {code:'00',hex:'#ffffff',dark:true},{code:'01',hex:'#000000',dark:false},{code:'02',hex:'#00007f',dark:false},{code:'03',hex:'#009300',dark:false},
@@ -21,13 +21,19 @@ function historyPush(t){if(!t)return;if(msgHistory[msgHistory.length-1]!==t)msgH
 function historyUp(cur){if(!msgHistory.length)return null;if(historyIdx===-1){historyDraft=cur;historyIdx=msgHistory.length-1;}else if(historyIdx>0)historyIdx--;return msgHistory[historyIdx];}
 function historyDown(){if(historyIdx===-1)return null;if(historyIdx<msgHistory.length-1){historyIdx++;return msgHistory[historyIdx];}historyIdx=-1;return historyDraft;}
 
-let tabState=null;
-function getVisibleNicks(){const s=state.currentServer,t=state.currentContextTarget,type=state.currentContextType;if(!s||!t||type!=='channel')return[];return(state.nicks[s]?.[t]||[]).map(n=>n.replace(/^[~&@%+]/,''));}
-function handleTab(input){const val=input.value||"",cursor=input.selectionStart||val.length,before=val.slice(0,cursor);if(tabState){tabState.idx=(tabState.idx+1)%tabState.matches.length;_applyTab(input);return;}const wordStart=before.lastIndexOf(' ')+1,word=before.slice(wordStart);if(!word)return;const isFirst=wordStart===0,matches=getVisibleNicks().filter(n=>n.toLowerCase().startsWith(word.toLowerCase()));if(!matches.length)return;tabState={prefix:before.slice(0,wordStart),word,matches,idx:0,suffix:val.slice(cursor),isFirst};_applyTab(input);}
-function _applyTab(input){const{prefix,matches,idx,suffix,isFirst}=tabState,nick=matches[idx],completion=isFirst?`${nick}: `:`${nick} `;input.value=prefix+completion+suffix.trimStart();const pos=(prefix+completion).length;try{input.setSelectionRange(pos,pos);}catch(e){}  _renderTabBar(matches,idx);}
-function _renderTabBar(matches,currentIdx){const bar=document.getElementById("m-tab-bar");if(!bar)return;bar.innerHTML=matches.map((nick,i)=>{const color=genderColor(nick),av=smallAvHtml(nick,false,18);return`<div class="m-tab-chip ${i===currentIdx?'active':''}" style="${i===currentIdx?'':'color:'+color+';'}" onclick="window._mTabSelect(${i})">${av} ${nick}</div>`;}).join("");bar.classList.add("visible");}
-function _closeTabBar(){const bar=document.getElementById("m-tab-bar");if(bar)bar.classList.remove("visible");tabState=null;}
-window._mTabSelect=(idx)=>{const input=document.getElementById("m-input");if(!input||!tabState)return;tabState.idx=idx;_applyTab(input);_closeTabBar();input.focus();};
+const tabCompleter=createTabCompleter({
+    onRender:(matches,currentIdx)=>{
+        const bar=document.getElementById("m-tab-bar");if(!bar)return;
+        bar.innerHTML=matches.map((nick,i)=>{
+            const color=genderColor(nick),av=smallAvHtml(nick,false,18);
+            return`<div class="m-tab-chip ${i===currentIdx?'active':''}" style="${i===currentIdx?'':'color:'+color+';'}" onmousedown="event.preventDefault()" onclick="window._mTabSelect(${i})">${av} ${nick}</div>`;
+        }).join("");
+        bar.classList.add("visible");
+    },
+    onClose:()=>{const bar=document.getElementById("m-tab-bar");if(bar)bar.classList.remove("visible");}
+});
+function _closeTabBar(){tabCompleter.reset();}
+window._mTabSelect=(idx)=>{tabCompleter.selectIndex(document.getElementById("m-input"),idx);};
 
 // Avatar — utilise la logique centralisée de irc-core.js
 function avatarUrl(nick,isSelf){return getAvatarUrlForNick(state.currentServer,nick,isSelf);}
@@ -59,9 +65,9 @@ function extractText(l){return l.replace(/^\[\d{2}:\d{2}\]\s*/,"").replace(/&lt;
 
 function buildMsgEl(raw,myNick){
     const time=extractTime(raw),nick=extractNick(raw),textRaw=extractText(raw);
-    const isSystem=!nick,isSelf=nick==="Moi";
+    const isSystem=!nick,isSelf=nick==="Moi"||(!!myNick&&myNick!=='—'&&nick.toLowerCase()===myNick.toLowerCase());
     const isMention=myNick&&!isSelf&&textRaw.toLowerCase().includes(myNick.toLowerCase());
-    const textColored=renderIrcColors(textRaw);
+    const textColored=linkifyChannels(renderIrcColors(textRaw));
     const div=document.createElement("div");
     if(isSystem){div.className="m-msg is-system";div.innerHTML=`<div class="m-msg-body"><span class="m-msg-text">${textColored}</span></div>`;return div;}
     div.className=["m-msg",isSelf?'is-self':'',isMention?'is-mention':''].filter(Boolean).join(' ');
@@ -91,7 +97,7 @@ window.mNickPM=(nick)=>{
     closeNickPopup();closeSidebar();
 };
 function closeNickPopup(){document.getElementById("m-nick-popup")?.classList.remove("open");const o=document.getElementById("m-overlay");if(o&&!document.querySelector(".m-sidebar.open")&&!document.querySelector(".m-nicklist-panel.open"))o.classList.remove("visible");}
-function buildNicklistHtml(nicks){if(!nicks?.length)return`<div class="m-nick-group">Aucun utilisateur</div>`;const ops=[],hops=[],vops=[],users=[];nicks.forEach(raw=>{const pm={'~':'op','&':'op','@':'op','%':'hop','+':'vop'},f=raw[0];const cssClass=pm[f]||'none',prefix=pm[f]?f:'',name=pm[f]?raw.substring(1):raw;if(cssClass==='op')ops.push({prefix,cssClass,name});else if(cssClass==='hop')hops.push({prefix,cssClass,name});else if(cssClass==='vop')vops.push({prefix,cssClass,name});else users.push({prefix,cssClass,name});});const renderGroup=(label,list)=>{if(!list.length)return"";return`<div class="m-nick-group">${label} — ${list.length}</div>`+list.map(p=>`<div class="m-nick-item" onclick="window.mOpenNickPopup('${p.name.replace(/'/g,"\\'")}')">${avDiv(p.name,false,30,"m-nick-av")}<span class="m-nick-name" style="color:${genderColor(p.name)};">${p.name}</span></div>`).join('');};return renderGroup("Operateurs",ops)+renderGroup("Demi-ops",hops)+renderGroup("Voiced",vops)+renderGroup("Utilisateurs",users);}
+function buildNicklistHtml(nicks){const uniqueNicks=dedupeNicks(nicks);if(!uniqueNicks.length)return`<div class="m-nick-group">Aucun utilisateur</div>`;const ops=[],hops=[],vops=[],users=[];const pm={'~':'op','&':'op','@':'op','%':'hop','+':'vop'};uniqueNicks.forEach(raw=>{const prefix=getHighestPrefix(raw),cssClass=pm[prefix]||'none',name=raw.replace(/^[~&@%+]+/,'');if(cssClass==='op')ops.push({prefix,cssClass,name});else if(cssClass==='hop')hops.push({prefix,cssClass,name});else if(cssClass==='vop')vops.push({prefix,cssClass,name});else users.push({prefix,cssClass,name});});const renderGroup=(label,list)=>{if(!list.length)return"";return`<div class="m-nick-group">${label} — ${list.length}</div>`+list.map(p=>`<div class="m-nick-item" onclick="window.mOpenNickPopup('${p.name.replace(/'/g,"\\'")}')">${avDiv(p.name,false,30,"m-nick-av")}<span class="m-nick-name" style="color:${genderColor(p.name)};">${p.name}</span></div>`).join('');};return renderGroup("Operateurs",ops)+renderGroup("Demi-ops",hops)+renderGroup("Voiced",vops)+renderGroup("Utilisateurs",users);}
 function openSidebar(){document.querySelector(".m-sidebar")?.classList.add("open");document.getElementById("m-overlay")?.classList.add("visible");}
 function closeSidebar(){document.querySelector(".m-sidebar")?.classList.remove("open");const o=document.getElementById("m-overlay");if(o&&!document.querySelector(".m-nicklist-panel.open")&&!document.querySelector("#m-nick-popup.open"))o.classList.remove("visible");}
 function openNicklist(){document.querySelector(".m-nicklist-panel")?.classList.add("open");document.getElementById("m-overlay")?.classList.add("visible");}
@@ -108,6 +114,12 @@ export function renderMobile(){
             <div class="m-net-dot offline" id="m-net-dot"></div>
             <div class="m-net-name" id="m-net-name">Non connecte</div>
             <button class="m-conn-btn" id="m-conn-toggle" title="Connexion">+</button>
+        </div>
+        <div class="m-sidebar-tools">
+            <button class="m-sidebar-tool-btn" id="m-tool-profile">Profil</button>
+            <button class="m-sidebar-tool-btn" id="m-tool-avatars">Avatars</button>
+            <button class="m-sidebar-tool-btn" id="m-tool-social">Social</button>
+            <button class="m-sidebar-tool-btn" id="m-tool-cmds">Cmds</button>
         </div>
         <div class="m-conn-panel" id="m-conn-panel" style="display:none;">
             <div class="m-conn-row"><label class="m-conn-label">Serveur</label><input class="m-conn-input" id="m-conn-host" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
@@ -155,11 +167,13 @@ export function renderMobile(){
     window._mColorUtil=(type)=>{const input=document.getElementById("m-input");if(type==='bold')insertAtCursor(input,IRC_BOLD_CHAR);else if(type==='reset')insertAtCursor(input,IRC_RESET_CHAR);else insertAtCursor(input,IRC_COLOR_CHAR);picker.classList.remove("visible");};
 
     const inputEl=document.getElementById("m-input");
+    tabCompleter.reset();
+    tabCompleter.attach(inputEl);
     inputEl.addEventListener("input",()=>{inputEl.style.height="auto";inputEl.style.height=Math.min(inputEl.scrollHeight,120)+"px";});
     const sendMsg=()=>{const v=inputEl.value.trim();if(!v)return;historyPush(v);_closeTabBar();historyIdx=-1;irc.handleInput(v);inputEl.value="";inputEl.style.height="auto";};
     inputEl.addEventListener("keydown",(e)=>{
         if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMsg();return;}
-        if(e.key==="Tab"){e.preventDefault();handleTab(inputEl);return;}
+        if(e.key==="Tab"){e.preventDefault();tabCompleter.handleTab(inputEl,e.shiftKey);return;}
         if(e.key==="ArrowUp"){e.preventDefault();const v=historyUp(inputEl.value);if(v!==null)inputEl.value=v;_closeTabBar();return;}
         if(e.key==="ArrowDown"){e.preventDefault();const v=historyDown();if(v!==null)inputEl.value=v;_closeTabBar();return;}
         if(e.ctrlKey&&e.key==='k'){e.preventDefault();toggleColorPicker();return;}
@@ -179,6 +193,24 @@ export function renderMobile(){
     if(hostEl)hostEl.value=state.defaultHost||"irc.chaat.fr";if(portEl)portEl.value=state.defaultPort||"6697";if(sslEl)sslEl.checked=state.defaultSsl!==false;if(nickEl)nickEl.value=state.defaultNick||"SKIRC_User";
 
     document.getElementById("m-conn-toggle").onclick=()=>{const panel=document.getElementById("m-conn-panel"),isVisible=panel.style.display!=='none';panel.style.display=isVisible?'none':'block';document.getElementById("m-conn-toggle").textContent=isVisible?'+':'x';};
+    document.getElementById("m-tool-profile")?.addEventListener("click", () => { closeSidebar(); window.openProfilePopup?.(); });
+    document.getElementById("m-tool-avatars")?.addEventListener("click", () => { closeSidebar(); window.openAvatarsPopup?.(); });
+    document.getElementById("m-tool-social")?.addEventListener("click", () => {
+        closeSidebar();
+        const overlay = document.createElement("div");
+        overlay.className = "social-overlay";
+        overlay.innerHTML = `
+            <div class="social-popup" style="width:300px;">
+                <div class="social-title">Social & Connexion</div>
+                <button class="social-btn-add" style="padding:10px;text-align:center;" onclick="this.closest('.social-overlay').remove();window.openFriendsPopup?.();">Amis</button>
+                <button class="social-btn-add" style="padding:10px;background:#555;text-align:center;" onclick="this.closest('.social-overlay').remove();window.openBlockedPopup?.();">Utilisateurs bloqués</button>
+                <button class="social-btn-add" style="padding:10px;background:#38a472;text-align:center;" onclick="this.closest('.social-overlay').remove();window.openConnectMessagesPopup?.();">Messages de connexion</button>
+                <div class="social-footer"><button class="social-btn-close" onclick="this.closest('.social-overlay').remove();">Fermer</button></div>
+            </div>`;
+        overlay.onclick = (e) => { if (e.target === overlay) overlay.remove(); };
+        document.body.appendChild(overlay);
+    });
+    document.getElementById("m-tool-cmds")?.addEventListener("click", () => { closeSidebar(); window.openConnectMessagesPopup?.(); });
     document.getElementById("m-conn-go").onclick=()=>{
         const host=document.getElementById("m-conn-host").value.trim(),port=document.getElementById("m-conn-port").value.trim(),ssl=document.getElementById("m-conn-ssl").checked,nick=document.getElementById("m-conn-nick").value.trim();
         if(!host||!port||!nick)return;document.getElementById("m-conn-panel").style.display='none';document.getElementById("m-conn-toggle").textContent='+';closeSidebar();irc.connect(host,port,ssl,nick);
@@ -211,19 +243,32 @@ function updateMobileUI(){
     if(chanList){
         let html="";
         Object.keys(state.connectedServers).forEach(srv=>{
+            const srvObj=state.connectedServers[srv];
+            const srvLabel=srvObj?.label||srv.split(':')[0];
+            const srvNick=srvObj?.nick||'';
+            const srvEsc=srv.replace(/'/g,"\\'");
             const isSrvActive=(s===srv&&type==='server');
-            html+=`<div class="m-chan-item ${isSrvActive?'active':''}" onclick="window.setCtx('${srv}','${srv}','server');window._closeMSidebar();"><span class="m-chan-icon">[=]</span><span class="m-chan-name">Logs serveur</span></div>`;
+            html+=`<div class="m-section-label" style="display:flex;align-items:center;justify-content:space-between;padding-right:12px;">
+                <span style="display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden;text-overflow:ellipsis;">
+                    <span class="m-net-dot" style="width:7px;height:7px;"></span>
+                    <span style="color:var(--m-text);font-size:11px;">${srvLabel}${srvNick?` (${srvNick})`:''}</span>
+                </span>
+                <button style="background:none;border:none;color:#f87171;font-size:13px;font-weight:700;padding:2px 6px;cursor:pointer;" title="Deconnecter ce serveur" onclick="window.disconnectServer('${srvEsc}',event)">x</button>
+            </div>`;
+            html+=`<div class="m-chan-item ${isSrvActive?'active':''}" onclick="window.setCtx('${srvEsc}','${srvEsc}','server');window._closeMSidebar();"><span class="m-chan-icon">[=]</span><span class="m-chan-name">Logs serveur</span></div>`;
             if(state.messages[srv])Object.keys(state.messages[srv]).forEach(chan=>{
                 const isActive=(s===srv&&t===chan&&type==='channel'),unread=state.unread[srv]?.[chan]||0;
+                const chanEsc=chan.replace(/'/g,"\\'");
                 const ub=unread>0?`<span class="m-chan-badge">${unread>99?'99+':unread}</span>`:'';
-                html+=`<div class="m-chan-item ${isActive?'active':''} ${unread>0?'has-unread':''}" onclick="window.setCtx('${srv}','${chan}','channel');window._closeMSidebar();"><span class="m-chan-icon">#</span><span class="m-chan-name">${chan}</span>${ub}</div>`;
+                html+=`<div class="m-chan-item ${isActive?'active':''} ${unread>0?'has-unread':''}" onclick="window.setCtx('${srvEsc}','${chanEsc}','channel');window._closeMSidebar();"><span class="m-chan-icon">#</span><span class="m-chan-name">${chan}</span>${ub}</div>`;
             });
             if(state.privates[srv]&&Object.keys(state.privates[srv]).length){
                 html+=`<div class="m-section-label">Messages prives</div>`;
                 Object.keys(state.privates[srv]).forEach(nick=>{
                     const isActive=(s===srv&&t===nick&&type==='pm'),color=genderColor(nick),unread=state.unread[srv]?.[nick]||0;
+                    const nickEsc=nick.replace(/'/g,"\\'");
                     const ub=unread>0?`<span class="m-chan-badge">${unread>99?'99+':unread}</span>`:'';
-                    html+=`<div class="m-pm-item ${isActive?'active':''} ${unread>0?'has-unread':''}" onclick="window.setCtx('${srv}','${nick}','pm');window._closeMSidebar();">
+                    html+=`<div class="m-pm-item ${isActive?'active':''} ${unread>0?'has-unread':''}" onclick="window.setCtx('${srvEsc}','${nickEsc}','pm');window._closeMSidebar();">
                         <div class="m-pm-av" style="background:${color};">${smallAvHtml(nick,false,34)}</div>
                         <span class="m-pm-name">${nick}</span>${ub}
                     </div>`;
@@ -236,7 +281,7 @@ function updateMobileUI(){
     // Header
     const headerName=document.getElementById("m-header-name"),headerSub=document.getElementById("m-header-sub");
     const nlBtn=document.getElementById("m-nicklist-btn");
-    const nicks=(type==='channel'&&s&&t)?(state.nicks[s]?.[t]||[]):[];
+    const nicks=(type==='channel'&&s&&t)?dedupeNicks(state.nicks[s]?.[t]||[]):[];
     if(headerName){if(type==='channel')headerName.textContent=t||"—";else if(type==='pm')headerName.innerHTML=`<span style="color:${genderColor(t||'')}">${t||"—"}</span>`;else headerName.textContent=s||"SKIRC";}
     if(headerSub){if(type==='channel')headerSub.textContent=`${nicks.length} utilisateurs`;else if(type==='pm'){const p=t?state.userProfiles?.[t.toLowerCase()]:null;headerSub.textContent=p?[p.age?`${p.age} ans`:null,p.gender?(p.gender==='m'?'Homme':'Femme'):null,p.city||null].filter(Boolean).join(' · '):""; }else headerSub.textContent="";}
     if(nlBtn)nlBtn.style.display=(type==='channel')?'flex':'none';
